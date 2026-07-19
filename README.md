@@ -27,6 +27,8 @@ Settings persist per character through Ashita's stock `settings` library under `
 - WHM-relevant debuffs appear on the right. **Doom now has first priority and a pulsing border.**
 - Maintenance buffs appear on the left: Haste, Regen, Refresh, Protect, Shell, Stoneskin, Blink, Aquaveil, Invisible, Sneak, and Deodorize.
 - At 1000+ TP, a badge shows TP percentage with a gold → orange → magenta-red gradient.
+- Utsusemi displays a compact `UTSU 1`, `UTSU 2`, `UTSU 3`, or `UTSU 4+` badge beside the marker as shadows are consumed.
+- Raised players under Weakness receive a violet-gray marker; current red/orange HP warnings still take visual priority.
 - The currently targeted party member receives a configurable outer ring.
 - Markers stop at `maxdistance` and can fade smoothly over the final 30% of that range.
 - Optional resolution-aware scaling uses 1080p viewport height as the baseline, clamped to avoid absurd sizing.
@@ -60,6 +62,8 @@ Boolean settings accept `on`, `off`, or `toggle`:
 /pb debuffs on|off|toggle
 /pb buffs on|off|toggle
 /pb tp on|off|toggle
+/pb shadows on|off|toggle
+/pb weakness on|off|toggle
 /pb ko on|off|toggle
 /pb target on|off|toggle
 /pb fade on|off|toggle
@@ -86,13 +90,14 @@ Color settings use decimal RGB channels:
 /pb restcolor R G B
 /pb kocolor R G B
 /pb targetcolor R G B
+/pb weakcolor R G B
 ```
 
 Invalid and unknown commands report an error and never toggle the addon as a side effect.
 
 ## Safe visual test mode
 
-`/pb test` toggles a synthetic, screen-space gallery containing normal, targeted, resting, orange-HP, red low-HP with Doom/Sleep, and KO examples. It uses the current sizes, colors, opacity, name visibility, and autoscaling, so the complete presentation can be tested while solo.
+`/pb test` toggles a synthetic, screen-space gallery containing normal, targeted, resting, orange-HP, red low-HP with Doom/Sleep, Weakness, Utsusemi shadows, and KO examples. It uses the current sizes, colors, opacity, name visibility, and autoscaling, so the complete presentation can be tested while solo.
 
 The gallery does not enumerate, inspect, or mark non-party players. Production world-space markers remain party-only; this preserves the addon's stated boundary instead of disguising non-party tracking as debugging.
 
@@ -115,6 +120,14 @@ Alliance support is intentionally deferred: 17 foreground beacons need separate 
 Developed against the APIs and annotations in the public Ashita v4 repository at commit `2e4b9c8` (2026-06-15), following release `v4.3.1.1` (2026-06-04). HorizonXI may bundle a different build. Static Lua compilation and package integrity are checked before release; live KO, target, fading, configuration-window, and fallback behavior must still be verified in the user's current HorizonXI/Ashita runtime.
 
 ## Changelog
+
+### 2.3.3
+
+- Added exact Utsusemi shadow badges for the party-visible Copy Image states: 1, 2, 3, and 4+.
+- Added a violet-gray marker state for death Weakness.
+- Added independent shadow/weakness toggles and a configurable Weakness color.
+- Preserved red/orange HP warnings as higher-priority marker colors.
+- Added Weakness and Utsusemi examples to `/pb test`.
 
 ### 2.3.2
 

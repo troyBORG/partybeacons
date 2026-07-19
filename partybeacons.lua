@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.3.2';
+addon.version = '2.3.3';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -26,6 +26,8 @@ local defaults = T{
     show_debuffs = true,
     show_buffs = true,
     show_tp_ready = true,
+    show_shadows = true,
+    show_weakness = true,
     show_ko = true,
     show_target = true,
     max_distance = 50.0,
@@ -36,6 +38,7 @@ local defaults = T{
     resting_color = 0xC8FFD85A,
     ko_color = 0xE8404040,
     target_color = 0xF040D0FF,
+    weakness_color = 0xE8E870D0,
 };
 local config = settings.load(defaults);
 
@@ -52,6 +55,8 @@ local show_resting = config.show_resting;
 local show_debuffs = config.show_debuffs;
 local show_buffs = config.show_buffs;
 local show_tp_ready = config.show_tp_ready;
+local show_shadows = config.show_shadows ~= false;
+local show_weakness = config.show_weakness ~= false;
 local show_ko = config.show_ko ~= false;
 local show_target = config.show_target ~= false;
 local max_distance = tonumber(config.max_distance) or defaults.max_distance;
@@ -62,6 +67,7 @@ local resting_color = config.resting_color;
 local marker_color = config.marker_color;
 local ko_color = config.ko_color or defaults.ko_color;
 local target_color = config.target_color or defaults.target_color;
+local weakness_color = config.weakness_color or defaults.weakness_color;
 local config_open = T{ false };
 local test_mode = false;
 
@@ -79,6 +85,8 @@ local function sync_settings(save)
     config.show_debuffs = show_debuffs;
     config.show_buffs = show_buffs;
     config.show_tp_ready = show_tp_ready;
+    config.show_shadows = show_shadows;
+    config.show_weakness = show_weakness;
     config.show_ko = show_ko;
     config.show_target = show_target;
     config.max_distance = max_distance;
@@ -89,6 +97,7 @@ local function sync_settings(save)
     config.resting_color = resting_color;
     config.ko_color = ko_color;
     config.target_color = target_color;
+    config.weakness_color = weakness_color;
     if save then settings.save(); end
 end
 
@@ -107,6 +116,8 @@ local function apply_settings(s)
     show_debuffs = config.show_debuffs;
     show_buffs = config.show_buffs;
     show_tp_ready = config.show_tp_ready;
+    show_shadows = config.show_shadows ~= false;
+    show_weakness = config.show_weakness ~= false;
     show_ko = config.show_ko ~= false;
     show_target = config.show_target ~= false;
     max_distance = tonumber(config.max_distance) or defaults.max_distance;
@@ -117,6 +128,7 @@ local function apply_settings(s)
     resting_color = config.resting_color;
     ko_color = config.ko_color or defaults.ko_color;
     target_color = config.target_color or defaults.target_color;
+    weakness_color = config.weakness_color or defaults.weakness_color;
 end
 
 settings.register('settings', 'partybeacons_settings', function(s)
@@ -168,6 +180,10 @@ local tracked_buffs = {
 };
 local buff_priority = { 69, 71, 70, 33, 42, 43, 40, 41, 37, 36, 39 };
 
+-- Utsusemi's status ID changes as shadows are consumed.
+local shadow_counts = { [66]='1', [444]='2', [445]='3', [446]='4+' };
+local WEAKNESS_STATUS_ID = 1;
+
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
     [3] = 0.35, [4] = 0.30, -- Elvaan
@@ -209,7 +225,7 @@ local function world_to_screen(x, y, z, m, width, height)
     return (nx + 1) * 0.5 * width, (1 - ny) * 0.5 * height, nz;
 end
 
-local function get_member_debuffs(party, member_index)
+local function get_member_statuses(party, member_index)
     local server_id = party:GetMemberServerId(member_index);
     local status_index = nil;
     for i = 0, 4 do
@@ -218,7 +234,7 @@ local function get_member_debuffs(party, member_index)
             break;
         end
     end
-    if status_index == nil then return {}, {}; end
+    if status_index == nil then return {}, {}, nil, false; end
 
     local icons_lo = party:GetStatusIcons(status_index);
     local icons_hi = party:GetStatusIconsBitMask(status_index);
@@ -233,7 +249,9 @@ local function get_member_debuffs(party, member_index)
         local shift = 2 * (b < 16 and b or (b - 16));
         local high_bits = bit.lshift(bit.band(bit.rshift(source, shift), 3), 8);
         local id = tonumber(icons_lo[b + 1]) + high_bits;
-        if removable_debuffs[id] ~= nil or tracked_buffs[id] ~= nil then present[id] = true; end
+        if removable_debuffs[id] ~= nil or tracked_buffs[id] ~= nil or shadow_counts[id] ~= nil or id == WEAKNESS_STATUS_ID then
+            present[id] = true;
+        end
     end
 
     local debuffs = {};
@@ -244,7 +262,11 @@ local function get_member_debuffs(party, member_index)
     for _, id in ipairs(buff_priority) do
         if present[id] then table.insert(buffs, tracked_buffs[id]); end
     end
-    return debuffs, buffs;
+    local shadow_count = nil;
+    for _, id in ipairs({ 446, 445, 444, 66 }) do
+        if present[id] then shadow_count = shadow_counts[id]; break; end
+    end
+    return debuffs, buffs, shadow_count, present[WEAKNESS_STATUS_ID] == true;
 end
 
 local function tp_color(tp)
@@ -289,7 +311,7 @@ local function draw_badge(draw, font, label, x, y, font_size, color, alpha_facto
     return width;
 end
 
-local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor)
+local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, tp_value, render_scale, alpha_factor)
     local pulse_speed = ko and 3.2 or (warning_hp and 3.4 or 7.0);
     local pulse = (should_pulse or ko) and ((math.sin(os.clock() * pulse_speed) + 1.0) * 0.5) or 0;
     local rest_bob = resting and not low_hp and not warning_hp and not ko and math.sin(os.clock() * 2.5) * 3.0 * render_scale or 0;
@@ -297,7 +319,7 @@ local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, r
     local pulse_amount = (ko or warning_hp) and 0.12 or 0.28;
     local s = 10 * marker_scale * render_scale * (1.0 + pulse * pulse_amount);
     local outline = apply_alpha(0xE0000000, alpha_factor);
-    local color = resting and resting_color or marker_color;
+    local color = weakened and weakness_color or (resting and resting_color or marker_color);
     if low_hp then
         local channel = should_pulse and math.floor(64 + pulse * 191) or 64;
         local alpha = should_pulse and math.floor(180 + pulse * 75) or 220;
@@ -329,6 +351,13 @@ local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, r
         local bx, by = x - width * 0.5, y - s * 1.18;
         draw_badge(draw, font, label, bx, by, fsize, ko_color, alpha_factor, true);
     else
+        if shadow_count ~= nil then
+            local usize = imgui.GetFontSize() * 0.82 * render_scale;
+            local label = 'UTSU ' .. shadow_count;
+            local width = text_width(label, usize) + 11;
+            local ux, uy = x - width * 0.5, y - s * 1.18;
+            draw_badge(draw, font, label, ux, uy, usize, 0xE8F0B440, alpha_factor, false);
+        end
         if debuffs ~= nil and #debuffs > 0 then
             local badge_size = imgui.GetFontSize() * 0.90 * render_scale;
             local by = y - s * 1.15;
@@ -392,7 +421,7 @@ end
 
 local function draw_config_window()
     if not config_open[1] then return; end
-    imgui.SetNextWindowSize({ 470, 520 }, ImGuiCond_FirstUseEver);
+    imgui.SetNextWindowSize({ 470, 590 }, ImGuiCond_FirstUseEver);
     if imgui.Begin('PartyBeacons Configuration', config_open) then
         local changed = false;
         local function toggle(label, value, setter)
@@ -416,6 +445,8 @@ local function draw_config_window()
         toggle('Show debuffs', show_debuffs, function(v) show_debuffs = v; end);
         toggle('Show maintenance buffs', show_buffs, function(v) show_buffs = v; end);
         toggle('Show TP readiness', show_tp_ready, function(v) show_tp_ready = v; end);
+        toggle('Show Utsusemi shadow count', show_shadows, function(v) show_shadows = v; end);
+        toggle('Show death weakness color', show_weakness, function(v) show_weakness = v; end);
         toggle('HP warning pulses', low_hp_flash, function(v) low_hp_flash = v; end);
         toggle('Fade near max distance', fade_distance, function(v) fade_distance = v; end);
         toggle('Resolution-aware scaling', autoscale, function(v) autoscale = v; end);
@@ -438,6 +469,8 @@ local function draw_config_window()
         if imgui.ColorEdit4('KO color', ko) then ko_color = rgba_to_u32(ko); changed = true; end
         local target = u32_to_rgba(target_color);
         if imgui.ColorEdit4('Target highlight', target) then target_color = rgba_to_u32(target); changed = true; end
+        local weak = u32_to_rgba(weakness_color);
+        if imgui.ColorEdit4('Weakness color', weak) then weakness_color = rgba_to_u32(weak); changed = true; end
 
         if imgui.Button('Reset defaults') then
             settings.reset();
@@ -482,6 +515,7 @@ local function print_status()
         low_hp_threshold, warning_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
     report(('KO: %s | Target: %s | Max distance: %.1f | Fade: %s | Opacity: %d%% | Autoscale: %s'):fmt(
         state_word(show_ko), state_word(show_target), max_distance, state_word(fade_distance), opacity, state_word(autoscale)));
+    report(('Shadows: %s | Weakness color: %s'):fmt(state_word(show_shadows), state_word(show_weakness)));
     report('Visual test gallery: ' .. state_word(test_mode));
 end
 
@@ -495,8 +529,8 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     if cmd == 'toggle' or cmd == 'on' or cmd == 'off' then
         local value = cmd == 'toggle' and not enabled or cmd == 'on';
         enabled = value; changed = true; report('Markers: ' .. state_word(enabled));
-    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' or cmd == 'ko' or cmd == 'target' or cmd == 'fade' or cmd == 'autoscale' then
-        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready, ko=show_ko, target=show_target, fade=fade_distance, autoscale=autoscale })[cmd];
+    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' or cmd == 'shadows' or cmd == 'weakness' or cmd == 'ko' or cmd == 'target' or cmd == 'fade' or cmd == 'autoscale' then
+        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready, shadows=show_shadows, weakness=show_weakness, ko=show_ko, target=show_target, fade=fade_distance, autoscale=autoscale })[cmd];
         local value = parse_toggle(args, current);
         if value == nil then report('Invalid value. Use on, off, or toggle.'); return; end
         if cmd == 'names' then show_names = value;
@@ -505,6 +539,8 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'debuffs' then show_debuffs = value;
         elseif cmd == 'buffs' then show_buffs = value;
         elseif cmd == 'tp' then show_tp_ready = value;
+        elseif cmd == 'shadows' then show_shadows = value;
+        elseif cmd == 'weakness' then show_weakness = value;
         elseif cmd == 'ko' then show_ko = value;
         elseif cmd == 'target' then show_target = value;
         elseif cmd == 'fade' then fade_distance = value;
@@ -524,13 +560,14 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'maxdistance' then max_distance = value;
         elseif cmd == 'opacity' then opacity = value; end
         changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, (cmd == 'lowhp' or cmd == 'orangehp' or cmd == 'opacity') and '%' or ''));
-    elseif cmd == 'color' or cmd == 'restcolor' or cmd == 'kocolor' or cmd == 'targetcolor' then
+    elseif cmd == 'color' or cmd == 'restcolor' or cmd == 'kocolor' or cmd == 'targetcolor' or cmd == 'weakcolor' then
         local value = parse_color(args);
         if value == nil then report(('Usage: /pb %s <R 0-255> <G 0-255> <B 0-255>'):fmt(cmd)); return; end
         if cmd == 'color' then marker_color = value;
         elseif cmd == 'restcolor' then resting_color = value;
         elseif cmd == 'kocolor' then ko_color = value;
-        elseif cmd == 'targetcolor' then target_color = value; end
+        elseif cmd == 'targetcolor' then target_color = value;
+        elseif cmd == 'weakcolor' then weakness_color = value; end
         changed = true; report(cmd:ucfirst() .. ' updated.');
     elseif cmd == 'config' then
         config_open[1] = not config_open[1]; report('Configuration window: ' .. state_word(config_open[1])); return;
@@ -549,10 +586,10 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         print_status(); return;
     elseif cmd == 'help' then
         report('/pb [on|off|toggle|config|test|status|reload|reset]');
-        report('/pb [names|flash|resting|debuffs|buffs|tp|ko|target|fade|autoscale] [on|off|toggle]');
+        report('/pb [names|flash|resting|debuffs|buffs|tp|shadows|weakness|ko|target|fade|autoscale] [on|off|toggle]');
         report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50');
         report('/pb lowhp 1-100 | orangehp 1-100 | maxdistance 1-100 | opacity 10-100');
-        report('/pb [color|restcolor|kocolor|targetcolor] <R> <G> <B>');
+        report('/pb [color|restcolor|kocolor|targetcolor|weakcolor] <R> <G> <B>');
         return;
     else
         report('Unknown command: ' .. cmd .. '. Use /pb help.'); return;
@@ -611,24 +648,28 @@ local function read_member_position(entity)
 end
 
 local function draw_test_gallery(draw, viewport, render_scale)
-    local step = math.min(170 * render_scale, viewport.Width / 6.6);
-    local start_x = viewport.Width * 0.5 - step * 2.5;
+    local step = math.min(170 * render_scale, viewport.Width / 8.6);
+    local start_x = viewport.Width * 0.5 - step * 3.5;
     local y = math.max(190 * render_scale, viewport.Height * 0.24);
     local alpha_factor = opacity / 100;
     local urgent = { removable_debuffs[15], removable_debuffs[2] };
     local maintenance = { tracked_buffs[33], tracked_buffs[40] };
 
-    draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false, false,
+    draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false, false, false, nil,
         {}, maintenance, 1250, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, false, true,
+    draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, false, true, false, nil,
         {}, {}, 2000, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, false, true, false, false,
+    draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, false, true, false, false, false, nil,
         {}, {}, nil, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 3, y, 'ORANGE HP', false, true, true, false, false, false,
+    draw_marker(draw, start_x + step * 3, y, 'ORANGE HP', false, true, true, false, false, false, false, nil,
         {}, {}, nil, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 4, y, 'LOW HP', true, false, true, false, false, false,
+    draw_marker(draw, start_x + step * 4, y, 'LOW HP', true, false, true, false, false, false, false, nil,
         urgent, {}, nil, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 5, y, 'KNOCKED OUT', false, false, false, false, true, false,
+    draw_marker(draw, start_x + step * 5, y, 'WEAKNESS', false, false, false, false, false, false, true, nil,
+        {}, {}, nil, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 6, y, 'NIN SHADOWS', false, false, false, false, false, false, false, '3',
+        {}, {}, nil, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 7, y, 'KNOCKED OUT', false, false, false, false, true, false, false, nil,
         {}, {}, nil, render_scale, alpha_factor);
 end
 
@@ -653,8 +694,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
     if now - last_status_update >= status_update_interval then
         for i = 1, 5 do
             if party:GetMemberIsActive(i) ~= 0 then
-                local debuffs, buffs = get_member_debuffs(party, i);
-                status_cache[i] = { debuffs = debuffs, buffs = buffs };
+                local debuffs, buffs, shadow_count, weakened = get_member_statuses(party, i);
+                status_cache[i] = { debuffs = debuffs, buffs = buffs, shadow_count = shadow_count, weakened = weakened };
             else
                 status_cache[i] = nil;
             end
@@ -690,6 +731,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                             local debuffs = show_debuffs and not ko and cached.debuffs or {};
                             local buffs = show_buffs and not ko and cached.buffs or {};
                             local tp_value = show_tp_ready and not ko and (tonumber(party:GetMemberTP(i)) or 0) or nil;
+                            local shadow_count = show_shadows and not ko and cached.shadow_count or nil;
+                            local weakened = show_weakness and not ko and cached.weakened == true;
                             local fade_factor = 1.0;
                             if fade_distance and max_distance > 0 then
                                 local fade_start = max_distance * 0.70;
@@ -698,7 +741,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                                 end
                             end
                             local alpha_factor = (opacity / 100) * fade_factor;
-                            draw_marker(draw, sx, sy, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor);
+                            draw_marker(draw, sx, sy, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, tp_value, render_scale, alpha_factor);
                         end
                     end
                 end
