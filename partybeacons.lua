@@ -1,0 +1,105 @@
+addon.name    = 'partybeacons';
+addon.author  = 'Pennywise Ops';
+addon.version = '1.0.0';
+addon.desc    = 'Draws visible location markers above nearby party members.';
+
+require('common');
+
+local chat  = require('chat');
+local d3d8  = require('d3d8');
+local ffi   = require('ffi');
+local imgui = require('imgui');
+
+local enabled = true;
+local show_names = true;
+local marker_scale = 1.0;
+local marker_color = 0xFF39D7FF; -- ABGR: bright cyan
+
+local function matrix_multiply(a, b)
+    return ffi.new('D3DXMATRIX', {
+        a._11*b._11+a._12*b._21+a._13*b._31+a._14*b._41,
+        a._11*b._12+a._12*b._22+a._13*b._32+a._14*b._42,
+        a._11*b._13+a._12*b._23+a._13*b._33+a._14*b._43,
+        a._11*b._14+a._12*b._24+a._13*b._34+a._14*b._44,
+        a._21*b._11+a._22*b._21+a._23*b._31+a._24*b._41,
+        a._21*b._12+a._22*b._22+a._23*b._32+a._24*b._42,
+        a._21*b._13+a._22*b._23+a._23*b._33+a._24*b._43,
+        a._21*b._14+a._22*b._24+a._23*b._34+a._24*b._44,
+        a._31*b._11+a._32*b._21+a._33*b._31+a._34*b._41,
+        a._31*b._12+a._32*b._22+a._33*b._32+a._34*b._42,
+        a._31*b._13+a._32*b._23+a._33*b._33+a._34*b._43,
+        a._31*b._14+a._32*b._24+a._33*b._34+a._34*b._44,
+        a._41*b._11+a._42*b._21+a._43*b._31+a._44*b._41,
+        a._41*b._12+a._42*b._22+a._43*b._32+a._44*b._42,
+        a._41*b._13+a._42*b._23+a._43*b._33+a._44*b._43,
+        a._41*b._14+a._42*b._24+a._43*b._34+a._44*b._44,
+    });
+end
+
+local function world_to_screen(x, y, z, view, projection, width, height)
+    -- FFXI exposes X/Z/Y relative to D3D's X/Y/Z axes.
+    local m = matrix_multiply(view, projection);
+    local vx, vy, vz, vw = x, z, y, 1;
+    local cx = m._11*vx + m._21*vy + m._31*vz + m._41*vw;
+    local cy = m._12*vx + m._22*vy + m._32*vz + m._42*vw;
+    local cz = m._13*vx + m._23*vy + m._33*vz + m._43*vw;
+    local cw = m._14*vx + m._24*vy + m._34*vz + m._44*vw;
+    if cw <= 0.001 then return nil; end
+    local nx, ny, nz = cx / cw, cy / cw, cz / cw;
+    return (nx + 1) * 0.5 * width, (1 - ny) * 0.5 * height, nz;
+end
+
+local function draw_marker(draw, x, y, name)
+    local s = 10 * marker_scale;
+    local outline = 0xE0000000;
+    draw:AddTriangleFilled({x, y}, {x-s, y-s*1.45}, {x+s, y-s*1.45}, outline);
+    draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, marker_color);
+    draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
+    draw:AddCircleFilled({x, y-s*1.75}, s*0.30, marker_color, 16);
+    if show_names and name ~= nil and #name > 0 then
+        draw:AddText({x - (#name * 3), y-s*3.2}, 0xFF000000, name);
+        draw:AddText({x - (#name * 3) - 1, y-s*3.2-1}, 0xFFFFFFFF, name);
+    end
+end
+
+ashita.events.register('command', 'partybeacons_command', function(e)
+    local args = e.command:args();
+    if #args == 0 or (args[1] ~= '/partybeacons' and args[1] ~= '/pb') then return; end
+    e.blocked = true;
+    local cmd = (#args >= 2 and args[2]:lower()) or 'toggle';
+    if cmd == 'on' then enabled = true;
+    elseif cmd == 'off' then enabled = false;
+    elseif cmd == 'names' then show_names = not show_names;
+    elseif cmd == 'size' and #args >= 3 then marker_scale = math.max(0.5, math.min(3.0, tonumber(args[3]) or 1.0));
+    elseif cmd == 'help' then
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names|size 0.5-3]')));
+        return;
+    else enabled = not enabled; end
+    print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
+end);
+
+ashita.events.register('d3d_present', 'partybeacons_present', function()
+    if not enabled then return; end
+    local device = d3d8.get_device();
+    local rv, viewport = device:GetViewport();
+    if rv ~= 0 or viewport == nil then return; end
+    local _, view = device:GetTransform(ffi.C.D3DTS_VIEW);
+    local _, projection = device:GetTransform(ffi.C.D3DTS_PROJECTION);
+    if view == nil or projection == nil then return; end
+
+    local party = AshitaCore:GetMemoryManager():GetParty();
+    local draw = imgui.GetForegroundDrawList();
+    for i = 1, 5 do
+        if party:GetMemberIsActive(i) ~= 0 then
+            local index = party:GetMemberTargetIndex(i);
+            local entity = index ~= 0 and GetEntity(index) or nil;
+            if entity ~= nil and entity.ActorPointer ~= 0 and entity.Movement ~= nil then
+                local p = entity.Movement.LocalPosition;
+                local sx, sy, depth = world_to_screen(p.X, p.Y, p.Z + 3.1, view, projection, viewport.Width, viewport.Height);
+                if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
+                    draw_marker(draw, sx, sy, party:GetMemberName(i));
+                end
+            end
+        end
+    end
+end);
