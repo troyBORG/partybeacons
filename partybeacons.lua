@@ -1,28 +1,89 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.2.1';
+addon.version = '2.2.2';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
 
-local chat  = require('chat');
-local d3d8  = require('d3d8');
-local ffi   = require('ffi');
-local imgui = require('imgui');
+local bit      = require('bit');
+local chat     = require('chat');
+local d3d8     = require('d3d8');
+local ffi      = require('ffi');
+local imgui    = require('imgui');
+local settings = require('settings');
 
-local enabled = true;
-local show_names = true;
-local marker_scale = 1.65;
-local marker_height = 1.75;
-local name_scale = 1.5;
-local name_distance = 10.0;
-local low_hp_threshold = 30;
-local low_hp_flash = true;
-local show_resting = true;
-local show_debuffs = true;
-local show_buffs = true;
-local show_tp_ready = true;
-local resting_color = 0xC8FFD85A; -- translucent cyan-blue (ABGR)
+local defaults = T{
+    enabled = true,
+    show_names = true,
+    marker_scale = 1.65,
+    marker_height = 1.75,
+    name_scale = 1.5,
+    name_distance = 10.0,
+    low_hp_threshold = 30,
+    low_hp_flash = true,
+    show_resting = true,
+    show_debuffs = true,
+    show_buffs = true,
+    show_tp_ready = true,
+    marker_color = 0xC8FF00F0,
+    resting_color = 0xC8FFD85A,
+};
+local config = settings.load(defaults);
+
+local enabled = config.enabled;
+local show_names = config.show_names;
+local marker_scale = config.marker_scale;
+local marker_height = config.marker_height;
+local name_scale = config.name_scale;
+local name_distance = config.name_distance;
+local low_hp_threshold = config.low_hp_threshold;
+local low_hp_flash = config.low_hp_flash;
+local show_resting = config.show_resting;
+local show_debuffs = config.show_debuffs;
+local show_buffs = config.show_buffs;
+local show_tp_ready = config.show_tp_ready;
+local resting_color = config.resting_color;
+local marker_color = config.marker_color;
+
+local function sync_settings(save)
+    config.enabled = enabled;
+    config.show_names = show_names;
+    config.marker_scale = marker_scale;
+    config.marker_height = marker_height;
+    config.name_scale = name_scale;
+    config.name_distance = name_distance;
+    config.low_hp_threshold = low_hp_threshold;
+    config.low_hp_flash = low_hp_flash;
+    config.show_resting = show_resting;
+    config.show_debuffs = show_debuffs;
+    config.show_buffs = show_buffs;
+    config.show_tp_ready = show_tp_ready;
+    config.marker_color = marker_color;
+    config.resting_color = resting_color;
+    if save then settings.save(); end
+end
+
+local function apply_settings(s)
+    config = s or config;
+    enabled = config.enabled;
+    show_names = config.show_names;
+    marker_scale = config.marker_scale;
+    marker_height = config.marker_height;
+    name_scale = config.name_scale;
+    name_distance = config.name_distance;
+    low_hp_threshold = config.low_hp_threshold;
+    low_hp_flash = config.low_hp_flash;
+    show_resting = config.show_resting;
+    show_debuffs = config.show_debuffs;
+    show_buffs = config.show_buffs;
+    show_tp_ready = config.show_tp_ready;
+    marker_color = config.marker_color;
+    resting_color = config.resting_color;
+end
+
+settings.register('settings', 'partybeacons_settings', function(s)
+    if s ~= nil then apply_settings(s); end
+end);
 
 -- WHM-relevant removable effects, ordered by urgency. IDs are FFXI status IDs.
 local removable_debuffs = {
@@ -76,8 +137,6 @@ local race_height_offsets = {
     [7] = -0.10, -- Mithra
     [8] = 0.40, -- Galka
 };
--- ImGui colors are ABGR. Translucent neon magenta-purple (#F000FF, ~78% opacity).
-local marker_color = 0xC8FF00F0;
 
 local function matrix_multiply(a, b)
     return ffi.new('D3DXMATRIX', {
@@ -100,9 +159,8 @@ local function matrix_multiply(a, b)
     });
 end
 
-local function world_to_screen(x, y, z, view, projection, width, height)
+local function world_to_screen(x, y, z, m, width, height)
     -- FFXI exposes X/Z/Y relative to D3D's X/Y/Z axes.
-    local m = matrix_multiply(view, projection);
     local vx, vy, vz, vw = x, z, y, 1;
     local cx = m._11*vx + m._21*vy + m._31*vz + m._41*vw;
     local cy = m._12*vx + m._22*vy + m._32*vz + m._42*vw;
@@ -126,15 +184,16 @@ local function get_member_debuffs(party, member_index)
 
     local icons_lo = party:GetStatusIcons(status_index);
     local icons_hi = party:GetStatusIconsBitMask(status_index);
+    -- Split the 64-bit two-bit mask without lossy Lua-number division.
+    local mask64 = ffi.new('uint64_t[1]', icons_hi);
+    local mask32 = ffi.cast('uint32_t*', mask64);
+    local lower_mask = tonumber(mask32[0]);
+    local upper_mask = tonumber(mask32[1]);
     local present = {};
     for b = 0, 31 do
-        local high_bits;
-        if b < 16 then
-            high_bits = bit.lshift(bit.band(bit.rshift(icons_hi, 2 * b), 3), 8);
-        else
-            local upper = math.floor(icons_hi / 0xFFFFFFFF);
-            high_bits = bit.lshift(bit.band(bit.rshift(upper, 2 * (b - 16)), 3), 8);
-        end
+        local source = b < 16 and lower_mask or upper_mask;
+        local shift = 2 * (b < 16 and b or (b - 16));
+        local high_bits = bit.lshift(bit.band(bit.rshift(source, shift), 3), 8);
         local id = tonumber(icons_lo[b + 1]) + high_bits;
         if removable_debuffs[id] ~= nil or tracked_buffs[id] ~= nil then present[id] = true; end
     end
@@ -168,8 +227,8 @@ local function tp_color(tp)
     return bit.bor(bit.lshift(232, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
 end
 
-local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp_value)
-    local pulse = low_hp and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
+local function draw_marker(draw, x, y, name, low_hp, should_pulse, resting, debuffs, buffs, tp_value)
+    local pulse = should_pulse and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
     local rest_bob = resting and not low_hp and math.sin(os.clock() * 2.5) * 3.0 or 0;
     y = y + rest_bob;
     local s = 10 * marker_scale * (1.0 + pulse * 0.28);
@@ -177,9 +236,9 @@ local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp
     -- Resting is cool cyan; urgent HP always overrides it with the alert pulse.
     local color = resting and resting_color or marker_color;
     if low_hp then
-        local channel = math.floor(80 + pulse * 175);
-        local alpha = math.floor(145 + pulse * 110);
-        color = bit.bor(bit.lshift(alpha, 24), bit.lshift(255, 16), bit.lshift(channel, 8), 255);
+        local channel = should_pulse and math.floor(64 + pulse * 191) or 64;
+        local alpha = should_pulse and math.floor(180 + pulse * 75) or 220;
+        color = bit.bor(bit.lshift(alpha, 24), bit.lshift(channel, 16), bit.lshift(channel, 8), 255);
     end
     draw:AddTriangleFilled({x, y}, {x-s, y-s*1.45}, {x+s, y-s*1.45}, outline);
     draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, color);
@@ -244,54 +303,86 @@ local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp
     end
 end
 
+local function state_word(value) return value and 'On' or 'Off'; end
+local function report(message) print(chat.header(addon.name):append(chat.message(message))); end
+
+local function parse_toggle(args, current)
+    local value = (#args >= 3 and args[3]:lower()) or 'toggle';
+    if value == 'on' then return true;
+    elseif value == 'off' then return false;
+    elseif value == 'toggle' then return not current; end
+    return nil;
+end
+
+local function parse_number(args, minimum, maximum)
+    if #args < 3 then return nil; end
+    local value = tonumber(args[3]);
+    if value == nil or value < minimum or value > maximum then return nil; end
+    return value;
+end
+
+local function print_status()
+    report(('Enabled: %s | Names: %s | Size: %.2f | Height: %.2f | Name size: %.2f | Name distance: %.1f'):fmt(
+        state_word(enabled), state_word(show_names), marker_scale, marker_height, name_scale, name_distance));
+    report(('Low HP: %d%% | Flash: %s | Resting: %s | Debuffs: %s | Buffs: %s | TP: %s'):fmt(
+        low_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
+end
+
 ashita.events.register('command', 'partybeacons_command', function(e)
     local args = e.command:args();
     if #args == 0 or (args[1] ~= '/partybeacons' and args[1] ~= '/pb') then return; end
     e.blocked = true;
     local cmd = (#args >= 2 and args[2]:lower()) or 'toggle';
-    if cmd == 'on' then enabled = true;
-    elseif cmd == 'off' then enabled = false;
-    elseif cmd == 'names' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then show_names = true;
-        elseif value == 'off' then show_names = false;
-        else show_names = not show_names; end
-    elseif cmd == 'size' and #args >= 3 then marker_scale = math.max(0.5, math.min(3.0, tonumber(args[3]) or 1.65));
-    elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 1.75));
-    elseif cmd == 'namesize' and #args >= 3 then name_scale = math.max(0.75, math.min(3.0, tonumber(args[3]) or 1.5));
-    elseif cmd == 'namedistance' and #args >= 3 then name_distance = math.max(0.0, math.min(50.0, tonumber(args[3]) or 10.0));
-    elseif cmd == 'lowhp' and #args >= 3 then low_hp_threshold = math.max(1, math.min(100, tonumber(args[3]) or 30));
-    elseif cmd == 'flash' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then low_hp_flash = true;
-        elseif value == 'off' then low_hp_flash = false;
-        else low_hp_flash = not low_hp_flash; end
-    elseif cmd == 'resting' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then show_resting = true;
-        elseif value == 'off' then show_resting = false;
-        else show_resting = not show_resting; end
-    elseif cmd == 'debuffs' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then show_debuffs = true;
-        elseif value == 'off' then show_debuffs = false;
-        else show_debuffs = not show_debuffs; end
-    elseif cmd == 'buffs' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then show_buffs = true;
-        elseif value == 'off' then show_buffs = false;
-        else show_buffs = not show_buffs; end
-    elseif cmd == 'tp' then
-        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
-        if value == 'on' then show_tp_ready = true;
-        elseif value == 'off' then show_tp_ready = false;
-        else show_tp_ready = not show_tp_ready; end
+    local changed = false;
+
+    if cmd == 'toggle' or cmd == 'on' or cmd == 'off' then
+        local value = cmd == 'toggle' and not enabled or cmd == 'on';
+        enabled = value; changed = true; report('Markers: ' .. state_word(enabled));
+    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' then
+        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready })[cmd];
+        local value = parse_toggle(args, current);
+        if value == nil then report('Invalid value. Use on, off, or toggle.'); return; end
+        if cmd == 'names' then show_names = value;
+        elseif cmd == 'flash' then low_hp_flash = value;
+        elseif cmd == 'resting' then show_resting = value;
+        elseif cmd == 'debuffs' then show_debuffs = value;
+        elseif cmd == 'buffs' then show_buffs = value;
+        elseif cmd == 'tp' then show_tp_ready = value; end
+        changed = true; report(cmd:ucfirst() .. ': ' .. state_word(value));
+    elseif cmd == 'size' or cmd == 'height' or cmd == 'namesize' or cmd == 'namedistance' or cmd == 'lowhp' then
+        local ranges = { size={0.5,3.0}, height={0.0,10.0}, namesize={0.75,3.0}, namedistance={0.0,50.0}, lowhp={1,100} };
+        local range = ranges[cmd];
+        local value = parse_number(args, range[1], range[2]);
+        if value == nil then report(('Invalid %s. Expected a number from %g to %g.'):fmt(cmd, range[1], range[2])); return; end
+        if cmd == 'size' then marker_scale = value;
+        elseif cmd == 'height' then marker_height = value;
+        elseif cmd == 'namesize' then name_scale = value;
+        elseif cmd == 'namedistance' then name_distance = value;
+        elseif cmd == 'lowhp' then low_hp_threshold = value; end
+        changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, cmd == 'lowhp' and '%' or ''));
+    elseif cmd == 'status' then
+        print_status(); return;
+    elseif cmd == 'reset' then
+        settings.reset();
+        apply_settings(config);
+        settings.save();
+        report('Settings restored to defaults.');
+        print_status(); return;
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|names|size|height|namesize|namedistance|lowhp|flash|resting|debuffs|buffs|tp on|off]')));
+        report('/pb [on|off|toggle|status|reset]');
+        report('/pb [names|flash|resting|debuffs|buffs|tp] [on|off|toggle]');
+        report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50 | lowhp 1-100');
         return;
-    else enabled = not enabled; end
-    print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
+    else
+        report('Unknown command: ' .. cmd .. '. Use /pb help.'); return;
+    end
+
+    if changed then sync_settings(true); end
 end);
+
+local status_cache = {};
+local last_status_update = 0;
+local status_update_interval = 0.25;
 
 ashita.events.register('d3d_present', 'partybeacons_present', function()
     if not enabled then return; end
@@ -301,8 +392,21 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
     local _, view = device:GetTransform(ffi.C.D3DTS_VIEW);
     local _, projection = device:GetTransform(ffi.C.D3DTS_PROJECTION);
     if view == nil or projection == nil then return; end
+    local view_projection = matrix_multiply(view, projection);
 
     local party = AshitaCore:GetMemoryManager():GetParty();
+    local now = os.clock();
+    if now - last_status_update >= status_update_interval then
+        for i = 1, 5 do
+            if party:GetMemberIsActive(i) ~= 0 then
+                local debuffs, buffs = get_member_debuffs(party, i);
+                status_cache[i] = { debuffs = debuffs, buffs = buffs };
+            else
+                status_cache[i] = nil;
+            end
+        end
+        last_status_update = now;
+    end
     local entity_manager = AshitaCore:GetMemoryManager():GetEntity();
     local draw = imgui.GetForegroundDrawList();
     for i = 1, 5 do
@@ -319,19 +423,20 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                 local race_offset = race_height_offsets[tonumber(entity.Race) or 0] or 0;
                 local effective_height = marker_height + race_offset;
                 -- FFXI's actor-space vertical axis projects opposite the intuitive sign here.
-                local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view, projection, viewport.Width, viewport.Height);
+                local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view_projection, viewport.Width, viewport.Height);
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
                     local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
                     local name = distance >= name_distance and party:GetMemberName(i) or nil;
                     local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
-                    local low_hp = low_hp_flash and hp_percent > 0 and hp_percent <= low_hp_threshold;
+                    local low_hp = hp_percent > 0 and hp_percent <= low_hp_threshold;
+                    local should_pulse = low_hp and low_hp_flash;
                     -- Entity status 33 is the FFXI healing/resting state entered with /heal.
                     local resting = show_resting and tonumber(entity_manager:GetStatus(index)) == 33;
-                    local debuffs, buffs = get_member_debuffs(party, i);
-                    if not show_debuffs then debuffs = {}; end
-                    if not show_buffs then buffs = {}; end
+                    local cached = status_cache[i] or { debuffs = {}, buffs = {} };
+                    local debuffs = show_debuffs and cached.debuffs or {};
+                    local buffs = show_buffs and cached.buffs or {};
                     local tp_value = show_tp_ready and (tonumber(party:GetMemberTP(i)) or 0) or nil;
-                    draw_marker(draw, sx, sy, name, low_hp, resting, debuffs, buffs, tp_value);
+                    draw_marker(draw, sx, sy, name, low_hp, should_pulse, resting, debuffs, buffs, tp_value);
                 end
             end
         end
