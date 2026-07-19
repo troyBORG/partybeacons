@@ -15,6 +15,7 @@ local show_names = true;
 local marker_scale = 1.65;
 local marker_height = 1.75;
 local name_scale = 1.5;
+local name_distance = 10.0;
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
     [3] = 0.35, [4] = 0.30, -- Elvaan
@@ -92,8 +93,9 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     elseif cmd == 'size' and #args >= 3 then marker_scale = math.max(0.5, math.min(3.0, tonumber(args[3]) or 1.65));
     elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 1.75));
     elseif cmd == 'namesize' and #args >= 3 then name_scale = math.max(0.75, math.min(3.0, tonumber(args[3]) or 1.5));
+    elseif cmd == 'namedistance' and #args >= 3 then name_distance = math.max(0.0, math.min(50.0, tonumber(args[3]) or 10.0));
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names on|off|toggle|size 0.5-3|height 0-10|namesize 0.75-3]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names on|off|toggle|size 0.5-3|height 0-10|namesize 0.75-3|namedistance 0-50]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
@@ -126,7 +128,9 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                 -- FFXI's actor-space vertical axis projects opposite the intuitive sign here.
                 local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view, projection, viewport.Width, viewport.Height);
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
-                    draw_marker(draw, sx, sy, party:GetMemberName(i));
+                    local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
+                    local name = distance <= name_distance and party:GetMemberName(i) or nil;
+                    draw_marker(draw, sx, sy, name);
                 end
             end
         end
