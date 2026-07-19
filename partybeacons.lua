@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.2.3';
+addon.version = '2.2.4';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -244,13 +244,7 @@ local function draw_marker(draw, x, y, name, low_hp, should_pulse, resting, debu
     draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, color);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.30, color, 16);
-    if resting and not low_hp then
-        local font = imgui.GetFont();
-        local zsize = imgui.GetFontSize() * 1.15;
-        local zx, zy = x + s * 0.55, y - s * 2.65;
-        draw:AddText(font, zsize, {zx + 2, zy + 2}, 0xD0000000, 'Zzz', 0, nil);
-        draw:AddText(font, zsize, {zx, zy}, 0xFFFFFFFF, 'Zzz', 0, nil);
-    end
+
     if debuffs ~= nil and #debuffs > 0 then
         local font = imgui.GetFont();
         local badge_size = imgui.GetFontSize() * 0.90;

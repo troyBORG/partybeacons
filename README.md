@@ -15,7 +15,7 @@ Settings persist per character through Ashita's `settings` library under `config
 - Marker height adjusts by character race.
 - Names appear only when the member is at least the configured `namedistance` away.
 - Low-HP members turn red. `flash` controls only the pulse animation; the warning remains when flashing is disabled.
-- Resting members use a bobbing cyan marker with `Zzz`.
+- Resting members use a bobbing cyan marker.
 - WHM-relevant debuffs appear on the right, prioritized by urgency.
 - Tracked maintenance buffs appear on the left: Haste, Regen, Refresh, Protect, Shell, Stoneskin, Blink, Aquaveil, Invisible, Sneak, and Deodorize.
 - At 1000+ TP, a badge shows the actual displayed TP percentage with a gold → orange → magenta-red gradient through 3000 TP.
