@@ -12,8 +12,9 @@ local imgui = require('imgui');
 
 local enabled = true;
 local show_names = true;
-local marker_scale = 1.0;
-local marker_color = 0xFF39D7FF; -- ABGR: bright cyan
+local marker_scale = 1.65;
+-- ImGui colors are ABGR. Translucent neon magenta-purple (#F000FF, ~78% opacity).
+local marker_color = 0xC8FF00F0;
 
 local function matrix_multiply(a, b)
     return ffi.new('D3DXMATRIX', {
@@ -93,9 +94,14 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
         if party:GetMemberIsActive(i) ~= 0 then
             local index = party:GetMemberTargetIndex(i);
             local entity = index ~= 0 and GetEntity(index) or nil;
-            if entity ~= nil and entity.ActorPointer ~= 0 and entity.Movement ~= nil then
-                local p = entity.Movement.LocalPosition;
-                local sx, sy, depth = world_to_screen(p.X, p.Y, p.Z + 3.1, view, projection, viewport.Width, viewport.Height);
+            if entity ~= nil and entity.ActorPointer ~= 0 then
+                -- Read the rendered actor origin. Movement.LocalPosition can lag or use a
+                -- different coordinate space, which makes screen-space markers drift.
+                local actor = entity.ActorPointer;
+                local world_x = ashita.memory.read_float(actor + 0x678);
+                local world_y = ashita.memory.read_float(actor + 0x680);
+                local world_z = ashita.memory.read_float(actor + 0x67C);
+                local sx, sy, depth = world_to_screen(world_x, world_y, world_z + 3.35, view, projection, viewport.Width, viewport.Height);
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
                     draw_marker(draw, sx, sy, party:GetMemberName(i));
                 end
