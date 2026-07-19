@@ -2,6 +2,20 @@
 
 Party-only world-space markers for nearby, loaded party members. PartyBeacons is passive: it does not target, move, cast, inject packets, or provide off-screen radar.
 
+## Preview
+
+### Status gallery
+
+The built-in `/pb test` gallery demonstrates normal, targeted, resting, orange-HP, critical-HP, Weakness, Utsusemi-shadow, and KO states:
+
+![PartyBeacons animated status gallery](images/partybeacons.gif)
+
+### Live combat
+
+PartyBeacons in combat, showing party-member markers, Utsusemi counts, maintenance buffs, debuffs, and TP readiness:
+
+![PartyBeacons markers and status badges during combat](images/Screenshot_20260718_233805.png)
+
 ## Install
 
 1. Extract `partybeacons` into `Ashita/addons/`.
@@ -28,7 +42,7 @@ Settings persist per character through Ashita's stock `settings` library under `
 - Maintenance buffs appear on the left: Haste, Regen, Refresh, Protect, Shell, Stoneskin, Blink, Aquaveil, Invisible, Sneak, and Deodorize.
 - At 1000+ TP, a badge shows TP percentage with a gold → orange → magenta-red gradient.
 - Utsusemi displays a compact `UTSU 1`, `UTSU 2`, `UTSU 3`, or `UTSU 4+` badge beside the marker as shadows are consumed.
-- Raised players under Weakness receive a violet-gray marker; current red/orange HP warnings still take visual priority.
+- Raised players under Weakness receive a light corpse-gray marker; current red/orange HP warnings still take visual priority.
 - The currently targeted party member receives a configurable outer ring.
 - Markers stop at `maxdistance` and can fade smoothly over the final 30% of that range.
 - Optional resolution-aware scaling uses 1080p viewport height as the baseline, clamped to avoid absurd sizing.
@@ -39,7 +53,7 @@ Settings persist per character through Ashita's stock `settings` library under `
 /pb config
 ```
 
-The window controls visibility, marker/name scale, height, name and maximum distances, red/orange HP thresholds, opacity, autoscaling, fading, KO/target behavior, status displays, and marker/resting/KO/target colors. Changes save immediately.
+The window controls visibility, marker/name scale, height, name and maximum distances, red/orange HP thresholds, opacity, autoscaling, fading, KO/target behavior, status displays, and marker/resting/KO/target/Weakness colors. Changes save immediately.
 
 ## Commands
 
@@ -120,6 +134,11 @@ Alliance support is intentionally deferred: 17 foreground beacons need separate 
 Developed against the APIs and annotations in the public Ashita v4 repository at commit `2e4b9c8` (2026-06-15), following release `v4.3.1.1` (2026-06-04). HorizonXI may bundle a different build. Static Lua compilation and package integrity are checked before release; live KO, target, fading, configuration-window, and fallback behavior must still be verified in the user's current HorizonXI/Ashita runtime.
 
 ## Changelog
+
+### 2.3.4
+
+- Changed the default Weakness marker from lavender to the field-tested light gray (`RGB 150, 150, 165`).
+- Added the animated status gallery and live-combat screenshot to the GitHub README.
 
 ### 2.3.3
 

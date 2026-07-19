@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.3.3';
+addon.version = '2.3.4';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -38,7 +38,7 @@ local defaults = T{
     resting_color = 0xC8FFD85A,
     ko_color = 0xE8404040,
     target_color = 0xF040D0FF,
-    weakness_color = 0xE8E870D0,
+    weakness_color = 0xE8A59696,
 };
 local config = settings.load(defaults);
 
