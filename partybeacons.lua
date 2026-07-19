@@ -129,7 +129,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                 local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view, projection, viewport.Width, viewport.Height);
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
                     local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
-                    local name = distance <= name_distance and party:GetMemberName(i) or nil;
+                    local name = distance >= name_distance and party:GetMemberName(i) or nil;
                     draw_marker(draw, sx, sy, name);
                 end
             end
