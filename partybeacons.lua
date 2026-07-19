@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.0.0';
+addon.version = '2.1.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -63,8 +63,11 @@ local tracked_buffs = {
     [37] = { label = 'SKIN',    color = 0xD8B09060 },
     [36] = { label = 'BLINK',   color = 0xD8D0B080 },
     [39] = { label = 'AQUA',    color = 0xD8E0A040 },
+    [69] = { label = 'INVIS',   color = 0xD8D0D0D0 },
+    [70] = { label = 'DEOD',    color = 0xD890C090 },
+    [71] = { label = 'SNEAK',   color = 0xD8B0B0B0 },
 };
-local buff_priority = { 33, 42, 43, 40, 41, 37, 36, 39 };
+local buff_priority = { 69, 71, 70, 33, 42, 43, 40, 41, 37, 36, 39 };
 
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
@@ -191,7 +194,7 @@ local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp
         local badge_size = imgui.GetFontSize() * 0.82;
         local by = y - s * 1.15;
         for i, buff in ipairs(buffs) do
-            if i > 4 then break; end
+            if i > 6 then break; end
             local label = buff.label;
             local width = #label * badge_size * 0.54 + 9;
             local bx = x - s * 1.25 - width;
