@@ -43,6 +43,7 @@ The window controls visibility, marker/name scale, height, name and maximum dist
 ```text
 /pb on|off|toggle
 /pb config
+/pb test on|off|toggle
 /pb status
 /pb reload
 /pb reset
@@ -87,6 +88,12 @@ Color settings use decimal RGB channels:
 
 Invalid and unknown commands report an error and never toggle the addon as a side effect.
 
+## Safe visual test mode
+
+`/pb test` toggles a synthetic, screen-space gallery containing normal, targeted, resting, low-HP with Doom/Sleep, and KO examples. It uses the current sizes, colors, opacity, name visibility, and autoscaling, so the complete presentation can be tested while solo.
+
+The gallery does not enumerate, inspect, or mark non-party players. Production world-space markers remain party-only; this preserves the addon's stated boundary instead of disguising non-party tracking as debugging.
+
 ## Position-read safety
 
 Accurate actor placement uses three named, read-only actor-origin offsets. Every result is checked for failed reads, NaN, and absurd coordinates. If those offsets become stale, PartyBeacons falls back to Ashita's entity `LocalPosition` and prints one warning rather than failing every frame. If neither source is safe, only the affected marker is skipped.
@@ -106,6 +113,11 @@ Alliance support is intentionally deferred: 17 foreground beacons need separate 
 Developed against the APIs and annotations in the public Ashita v4 repository at commit `2e4b9c8` (2026-06-15), following release `v4.3.1.1` (2026-06-04). HorizonXI may bundle a different build. Static Lua compilation and package integrity are checked before release; live KO, target, fading, configuration-window, and fallback behavior must still be verified in the user's current HorizonXI/Ashita runtime.
 
 ## Changelog
+
+### 2.3.1
+
+- Added `/pb test on|off|toggle`, a synthetic visual gallery usable while solo.
+- Preserved the party-only world-marker boundary; test mode does not inspect non-party entities.
 
 ### 2.3.0
 

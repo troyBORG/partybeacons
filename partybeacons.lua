@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.3.0';
+addon.version = '2.3.1';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -61,6 +61,7 @@ local marker_color = config.marker_color;
 local ko_color = config.ko_color or defaults.ko_color;
 local target_color = config.target_color or defaults.target_color;
 local config_open = T{ false };
+local test_mode = false;
 
 local function sync_settings(save)
     config.enabled = enabled;
@@ -469,6 +470,7 @@ local function print_status()
         low_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
     report(('KO: %s | Target: %s | Max distance: %.1f | Fade: %s | Opacity: %d%% | Autoscale: %s'):fmt(
         state_word(show_ko), state_word(show_target), max_distance, state_word(fade_distance), opacity, state_word(autoscale)));
+    report('Visual test gallery: ' .. state_word(test_mode));
 end
 
 ashita.events.register('command', 'partybeacons_command', function(e)
@@ -519,6 +521,10 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         changed = true; report(cmd:ucfirst() .. ' updated.');
     elseif cmd == 'config' then
         config_open[1] = not config_open[1]; report('Configuration window: ' .. state_word(config_open[1])); return;
+    elseif cmd == 'test' then
+        local value = parse_toggle(args, test_mode);
+        if value == nil then report('Invalid value. Use /pb test on, off, or toggle.'); return; end
+        test_mode = value; report('Visual test gallery: ' .. state_word(test_mode)); return;
     elseif cmd == 'reload' then
         settings.reload(); report('Settings reloaded from disk.'); return;
     elseif cmd == 'status' then
@@ -529,7 +535,7 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         report('Settings restored to defaults.');
         print_status(); return;
     elseif cmd == 'help' then
-        report('/pb [on|off|toggle|config|status|reload|reset]');
+        report('/pb [on|off|toggle|config|test|status|reload|reset]');
         report('/pb [names|flash|resting|debuffs|buffs|tp|ko|target|fade|autoscale] [on|off|toggle]');
         report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50');
         report('/pb lowhp 1-100 | maxdistance 1-100 | opacity 10-100');
@@ -591,18 +597,41 @@ local function read_member_position(entity)
     return nil;
 end
 
+local function draw_test_gallery(draw, viewport, render_scale)
+    local step = math.min(185 * render_scale, viewport.Width / 5.6);
+    local start_x = viewport.Width * 0.5 - step * 2;
+    local y = math.max(190 * render_scale, viewport.Height * 0.24);
+    local alpha_factor = opacity / 100;
+    local urgent = { removable_debuffs[15], removable_debuffs[2] };
+    local maintenance = { tracked_buffs[33], tracked_buffs[40] };
+
+    draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false,
+        {}, maintenance, 1250, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, true,
+        {}, {}, 2000, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, true, false, false,
+        {}, {}, nil, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 3, y, 'LOW HP', true, true, false, false, false,
+        urgent, {}, nil, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 4, y, 'KNOCKED OUT', false, false, false, true, false,
+        {}, {}, nil, render_scale, alpha_factor);
+end
+
 ashita.events.register('d3d_present', 'partybeacons_present', function()
     draw_config_window();
-    if not enabled then return; end
+    if not enabled and not test_mode then return; end
     local device = d3d8.get_device();
     if device == nil then return; end
     local rv, viewport = device:GetViewport();
     if rv ~= 0 or viewport == nil then return; end
+    local render_scale = autoscale and math.max(0.75, math.min(2.0, viewport.Height / 1080)) or 1.0;
+    local draw = imgui.GetForegroundDrawList();
+    if test_mode then draw_test_gallery(draw, viewport, render_scale); end
+    if not enabled then return; end
     local _, view = device:GetTransform(ffi.C.D3DTS_VIEW);
     local _, projection = device:GetTransform(ffi.C.D3DTS_PROJECTION);
     if view == nil or projection == nil then return; end
     local view_projection = matrix_multiply(view, projection);
-    local render_scale = autoscale and math.max(0.75, math.min(2.0, viewport.Height / 1080)) or 1.0;
 
     local party = AshitaCore:GetMemoryManager():GetParty();
     local now = os.clock();
@@ -621,7 +650,6 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
     local entity_manager = AshitaCore:GetMemoryManager():GetEntity();
     local target_manager = AshitaCore:GetMemoryManager():GetTarget();
     local current_target_index = tonumber(target_manager:GetTargetIndex(0)) or 0;
-    local draw = imgui.GetForegroundDrawList();
     for i = 1, 5 do
         if party:GetMemberIsActive(i) ~= 0 then
             local index = tonumber(party:GetMemberTargetIndex(i)) or 0;
@@ -662,3 +690,4 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
         end
     end
 end);
+
