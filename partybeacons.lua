@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '1.0.0';
+addon.version = '1.8.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -18,6 +18,8 @@ local name_scale = 1.5;
 local name_distance = 10.0;
 local low_hp_threshold = 30;
 local low_hp_flash = true;
+local show_resting = true;
+local resting_color = 0xC8FFD85A; -- translucent cyan-blue (ABGR)
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
     [3] = 0.35, [4] = 0.30, -- Elvaan
@@ -62,12 +64,14 @@ local function world_to_screen(x, y, z, view, projection, width, height)
     return (nx + 1) * 0.5 * width, (1 - ny) * 0.5 * height, nz;
 end
 
-local function draw_marker(draw, x, y, name, low_hp)
+local function draw_marker(draw, x, y, name, low_hp, resting)
     local pulse = low_hp and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
+    local rest_bob = resting and not low_hp and math.sin(os.clock() * 2.5) * 3.0 or 0;
+    y = y + rest_bob;
     local s = 10 * marker_scale * (1.0 + pulse * 0.28);
     local outline = 0xE0000000;
-    -- Pulse from neon magenta toward bright white as HP becomes urgent.
-    local color = marker_color;
+    -- Resting is cool cyan; urgent HP always overrides it with the alert pulse.
+    local color = resting and resting_color or marker_color;
     if low_hp then
         local channel = math.floor(80 + pulse * 175);
         local alpha = math.floor(145 + pulse * 110);
@@ -77,6 +81,13 @@ local function draw_marker(draw, x, y, name, low_hp)
     draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, color);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.30, color, 16);
+    if resting and not low_hp then
+        local font = imgui.GetFont();
+        local zsize = imgui.GetFontSize() * 1.15;
+        local zx, zy = x + s * 0.55, y - s * 2.65;
+        draw:AddText(font, zsize, {zx + 2, zy + 2}, 0xD0000000, 'Zzz', 0, nil);
+        draw:AddText(font, zsize, {zx, zy}, 0xFFFFFFFF, 'Zzz', 0, nil);
+    end
     if show_names and name ~= nil and #name > 0 then
         local font = imgui.GetFont();
         local font_size = imgui.GetFontSize() * name_scale;
@@ -110,8 +121,13 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         if value == 'on' then low_hp_flash = true;
         elseif value == 'off' then low_hp_flash = false;
         else low_hp_flash = not low_hp_flash; end
+    elseif cmd == 'resting' then
+        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
+        if value == 'on' then show_resting = true;
+        elseif value == 'off' then show_resting = false;
+        else show_resting = not show_resting; end
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|names on|off|size|height|namesize|namedistance|lowhp 1-100|flash on|off]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|names|size|height|namesize|namedistance|lowhp|flash|resting on|off]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
@@ -127,6 +143,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
     if view == nil or projection == nil then return; end
 
     local party = AshitaCore:GetMemoryManager():GetParty();
+    local entity_manager = AshitaCore:GetMemoryManager():GetEntity();
     local draw = imgui.GetForegroundDrawList();
     for i = 1, 5 do
         if party:GetMemberIsActive(i) ~= 0 then
@@ -148,7 +165,9 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                     local name = distance >= name_distance and party:GetMemberName(i) or nil;
                     local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
                     local low_hp = low_hp_flash and hp_percent > 0 and hp_percent <= low_hp_threshold;
-                    draw_marker(draw, sx, sy, name, low_hp);
+                    -- Entity status 33 is the FFXI healing/resting state entered with /heal.
+                    local resting = show_resting and tonumber(entity_manager:GetStatus(index)) == 33;
+                    draw_marker(draw, sx, sy, name, low_hp, resting);
                 end
             end
         end
