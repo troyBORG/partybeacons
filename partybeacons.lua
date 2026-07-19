@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.2.4';
+addon.version = '2.3.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -25,8 +25,16 @@ local defaults = T{
     show_debuffs = true,
     show_buffs = true,
     show_tp_ready = true,
+    show_ko = true,
+    show_target = true,
+    max_distance = 50.0,
+    fade_distance = true,
+    opacity = 100,
+    autoscale = true,
     marker_color = 0xC8FF00F0,
     resting_color = 0xC8FFD85A,
+    ko_color = 0xE8404040,
+    target_color = 0xF040D0FF,
 };
 local config = settings.load(defaults);
 
@@ -42,8 +50,17 @@ local show_resting = config.show_resting;
 local show_debuffs = config.show_debuffs;
 local show_buffs = config.show_buffs;
 local show_tp_ready = config.show_tp_ready;
+local show_ko = config.show_ko ~= false;
+local show_target = config.show_target ~= false;
+local max_distance = tonumber(config.max_distance) or defaults.max_distance;
+local fade_distance = config.fade_distance ~= false;
+local opacity = tonumber(config.opacity) or defaults.opacity;
+local autoscale = config.autoscale ~= false;
 local resting_color = config.resting_color;
 local marker_color = config.marker_color;
+local ko_color = config.ko_color or defaults.ko_color;
+local target_color = config.target_color or defaults.target_color;
+local config_open = T{ false };
 
 local function sync_settings(save)
     config.enabled = enabled;
@@ -58,8 +75,16 @@ local function sync_settings(save)
     config.show_debuffs = show_debuffs;
     config.show_buffs = show_buffs;
     config.show_tp_ready = show_tp_ready;
+    config.show_ko = show_ko;
+    config.show_target = show_target;
+    config.max_distance = max_distance;
+    config.fade_distance = fade_distance;
+    config.opacity = opacity;
+    config.autoscale = autoscale;
     config.marker_color = marker_color;
     config.resting_color = resting_color;
+    config.ko_color = ko_color;
+    config.target_color = target_color;
     if save then settings.save(); end
 end
 
@@ -77,8 +102,16 @@ local function apply_settings(s)
     show_debuffs = config.show_debuffs;
     show_buffs = config.show_buffs;
     show_tp_ready = config.show_tp_ready;
+    show_ko = config.show_ko ~= false;
+    show_target = config.show_target ~= false;
+    max_distance = tonumber(config.max_distance) or defaults.max_distance;
+    fade_distance = config.fade_distance ~= false;
+    opacity = tonumber(config.opacity) or defaults.opacity;
+    autoscale = config.autoscale ~= false;
     marker_color = config.marker_color;
     resting_color = config.resting_color;
+    ko_color = config.ko_color or defaults.ko_color;
+    target_color = config.target_color or defaults.target_color;
 end
 
 settings.register('settings', 'partybeacons_settings', function(s)
@@ -112,7 +145,7 @@ local removable_debuffs = {
     [174]= { label = 'MATK-', color = 0xE85050B0 },
     [175]= { label = 'MDEF-', color = 0xE85050B0 },
 };
-local debuff_priority = { 2, 15, 7, 6, 4, 5, 3, 9, 8, 13, 11, 12, 147, 149, 148, 150, 174, 175, 128, 129, 130, 131, 132, 133 };
+local debuff_priority = { 15, 2, 7, 6, 4, 5, 3, 9, 8, 13, 11, 12, 147, 149, 148, 150, 174, 175, 128, 129, 130, 131, 132, 133 };
 
 -- Beneficial effects a healer commonly tracks or maintains.
 local tracked_buffs = {
@@ -227,74 +260,182 @@ local function tp_color(tp)
     return bit.bor(bit.lshift(232, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
 end
 
-local function draw_marker(draw, x, y, name, low_hp, should_pulse, resting, debuffs, buffs, tp_value)
-    local pulse = should_pulse and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
-    local rest_bob = resting and not low_hp and math.sin(os.clock() * 2.5) * 3.0 or 0;
+local function apply_alpha(color, factor)
+    local original = bit.band(bit.rshift(color, 24), 0xFF);
+    local alpha = math.max(0, math.min(255, math.floor(original * factor)));
+    return bit.bor(bit.band(color, 0x00FFFFFF), bit.lshift(alpha, 24));
+end
+
+local function text_width(text, font_size)
+    local ok, width = pcall(function() return imgui.CalcTextSize(text); end);
+    if ok and type(width) == 'number' then
+        return width * (font_size / math.max(imgui.GetFontSize(), 1));
+    end
+    return #text * font_size * 0.55;
+end
+
+local function draw_badge(draw, font, label, x, y, font_size, color, alpha_factor, pulse_border)
+    local width = text_width(label, font_size) + 10;
+    local fill = apply_alpha(color, alpha_factor);
+    local border = pulse_border and apply_alpha(0xFFFFE0FF, alpha_factor) or apply_alpha(0xD0000000, alpha_factor);
+    draw:AddRectFilled({x, y}, {x + width, y + font_size + 7}, border, 4);
+    draw:AddRectFilled({x + 1, y + 1}, {x + width - 1, y + font_size + 6}, fill, 3);
+    draw:AddText(font, font_size, {x + 5, y + 3}, apply_alpha(0xFFFFFFFF, alpha_factor), label, 0, nil);
+    return width;
+end
+
+local function draw_marker(draw, x, y, name, low_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor)
+    local pulse = (should_pulse or ko) and ((math.sin(os.clock() * (ko and 3.2 or 7.0)) + 1.0) * 0.5) or 0;
+    local rest_bob = resting and not low_hp and not ko and math.sin(os.clock() * 2.5) * 3.0 * render_scale or 0;
     y = y + rest_bob;
-    local s = 10 * marker_scale * (1.0 + pulse * 0.28);
-    local outline = 0xE0000000;
-    -- Resting is cool cyan; urgent HP always overrides it with the alert pulse.
+    local s = 10 * marker_scale * render_scale * (1.0 + pulse * (ko and 0.12 or 0.28));
+    local outline = apply_alpha(0xE0000000, alpha_factor);
     local color = resting and resting_color or marker_color;
     if low_hp then
         local channel = should_pulse and math.floor(64 + pulse * 191) or 64;
         local alpha = should_pulse and math.floor(180 + pulse * 75) or 220;
         color = bit.bor(bit.lshift(alpha, 24), bit.lshift(channel, 16), bit.lshift(channel, 8), 255);
     end
+    if ko then color = ko_color; end
+    color = apply_alpha(color, alpha_factor);
+
+    if targeted then
+        local ring = apply_alpha(target_color, alpha_factor * (0.75 + pulse * 0.25));
+        draw:AddCircle({x, y - s * 1.18}, s * 1.45, ring, 28, math.max(2, 2.5 * render_scale));
+    end
+
     draw:AddTriangleFilled({x, y}, {x-s, y-s*1.45}, {x+s, y-s*1.45}, outline);
     draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, color);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.30, color, 16);
 
-    if debuffs ~= nil and #debuffs > 0 then
-        local font = imgui.GetFont();
-        local badge_size = imgui.GetFontSize() * 0.90;
-        local by = y - s * 1.15;
-        for i, debuff in ipairs(debuffs) do
-            if i > 4 then break; end -- keep the beacon readable during status-effect soup
-            local label = debuff.label;
-            local width = #label * badge_size * 0.56 + 10;
-            local bx = x + s * 1.25;
-            draw:AddRectFilled({bx, by}, {bx + width, by + badge_size + 7}, 0xD0000000, 4);
-            draw:AddRectFilled({bx + 1, by + 1}, {bx + width - 1, by + badge_size + 6}, debuff.color, 3);
-            draw:AddText(font, badge_size, {bx + 5, by + 3}, 0xFFFFFFFF, label, 0, nil);
-            by = by + badge_size + 10;
+    local font = imgui.GetFont();
+    if ko then
+        local fsize = imgui.GetFontSize() * 1.12 * render_scale;
+        local label = 'KO';
+        local width = text_width(label, fsize) + 14;
+        local bx, by = x - width * 0.5, y - s * 1.18;
+        draw_badge(draw, font, label, bx, by, fsize, ko_color, alpha_factor, true);
+    else
+        if debuffs ~= nil and #debuffs > 0 then
+            local badge_size = imgui.GetFontSize() * 0.90 * render_scale;
+            local by = y - s * 1.15;
+            for i, debuff in ipairs(debuffs) do
+                if i > 4 then break; end
+                local doom = debuff.label == 'DOOM';
+                local badge_color = debuff.color;
+                if doom then
+                    local glow = (math.sin(os.clock() * 6.0) + 1.0) * 0.5;
+                    badge_color = bit.bor(bit.band(debuff.color, 0x00FFFFFF), bit.lshift(math.floor(190 + glow * 65), 24));
+                end
+                local bx = x + s * 1.25;
+                draw_badge(draw, font, debuff.label, bx, by, badge_size, badge_color, alpha_factor, doom);
+                by = by + badge_size + 10 * render_scale;
+            end
         end
-    end
-    if buffs ~= nil and #buffs > 0 then
-        local font = imgui.GetFont();
-        local badge_size = imgui.GetFontSize() * 0.82;
-        local by = y - s * 1.15;
-        for i, buff in ipairs(buffs) do
-            if i > 6 then break; end
-            local label = buff.label;
-            local width = #label * badge_size * 0.54 + 9;
-            local bx = x - s * 1.25 - width;
-            draw:AddRectFilled({bx, by}, {bx + width, by + badge_size + 6}, 0xC0000000, 4);
-            draw:AddRectFilled({bx + 1, by + 1}, {bx + width - 1, by + badge_size + 5}, buff.color, 3);
-            draw:AddText(font, badge_size, {bx + 5, by + 2}, 0xFFFFFFFF, label, 0, nil);
-            by = by + badge_size + 9;
+        if buffs ~= nil and #buffs > 0 then
+            local badge_size = imgui.GetFontSize() * 0.82 * render_scale;
+            local by = y - s * 1.15;
+            for i, buff in ipairs(buffs) do
+                if i > 6 then break; end
+                local width = text_width(buff.label, badge_size) + 9;
+                local bx = x - s * 1.25 - width;
+                draw_badge(draw, font, buff.label, bx, by, badge_size, buff.color, alpha_factor, false);
+                by = by + badge_size + 9 * render_scale;
+            end
         end
-    end
-    if tp_value ~= nil and tp_value >= 1000 then
-        local font = imgui.GetFont();
-        local tsize = imgui.GetFontSize() * 0.805;
-        local label = ('TP %d%%'):fmt(math.floor(tp_value / 10));
-        local width = #label * tsize * 0.55 + 11;
-        local tx, ty = x - width * 0.5, y + s * 0.35;
-        local color = tp_color(tp_value);
-        draw:AddRectFilled({tx, ty}, {tx + width, ty + tsize + 6}, 0xD0000000, 4);
-        draw:AddRectFilled({tx + 1, ty + 1}, {tx + width - 1, ty + tsize + 5}, color, 3);
-        draw:AddText(font, tsize, {tx + 5, ty + 3}, 0xFF202020, label, 0, nil);
+        if tp_value ~= nil and tp_value >= 1000 then
+            local tsize = imgui.GetFontSize() * 0.805 * render_scale;
+            local label = ('TP %d%%'):fmt(math.floor(tp_value / 10));
+            local width = text_width(label, tsize) + 11;
+            local tx, ty = x - width * 0.5, y + s * 0.35;
+            draw_badge(draw, font, label, tx, ty, tsize, tp_color(tp_value), alpha_factor, false);
+        end
     end
     if show_names and name ~= nil and #name > 0 then
-        local font = imgui.GetFont();
-        local font_size = imgui.GetFontSize() * name_scale;
-        local tx = x - (#name * font_size * 0.27);
+        local font_size = imgui.GetFontSize() * name_scale * render_scale;
+        local tx = x - text_width(name, font_size) * 0.5;
         local ty = y - s * 3.35 - font_size;
-        -- Two-pixel shadow keeps the larger label readable against bright zones.
-        draw:AddText(font, font_size, {tx + 2, ty + 2}, 0xD0000000, name, 0, nil);
-        draw:AddText(font, font_size, {tx, ty}, 0xFFFFFFFF, name, 0, nil);
+        draw:AddText(font, font_size, {tx + 2, ty + 2}, apply_alpha(0xD0000000, alpha_factor), name, 0, nil);
+        draw:AddText(font, font_size, {tx, ty}, apply_alpha(0xFFFFFFFF, alpha_factor), name, 0, nil);
     end
+end
+
+local function u32_to_rgba(color)
+    return T{
+        bit.band(color, 0xFF) / 255,
+        bit.band(bit.rshift(color, 8), 0xFF) / 255,
+        bit.band(bit.rshift(color, 16), 0xFF) / 255,
+        bit.band(bit.rshift(color, 24), 0xFF) / 255,
+    };
+end
+
+local function rgba_to_u32(color)
+    local r = math.floor(math.max(0, math.min(1, color[1])) * 255 + 0.5);
+    local g = math.floor(math.max(0, math.min(1, color[2])) * 255 + 0.5);
+    local b = math.floor(math.max(0, math.min(1, color[3])) * 255 + 0.5);
+    local a = math.floor(math.max(0, math.min(1, color[4])) * 255 + 0.5);
+    return bit.bor(r, bit.lshift(g, 8), bit.lshift(b, 16), bit.lshift(a, 24));
+end
+
+local function draw_config_window()
+    if not config_open[1] then return; end
+    imgui.SetNextWindowSize({ 470, 520 }, ImGuiCond_FirstUseEver);
+    if imgui.Begin('PartyBeacons Configuration', config_open) then
+        local changed = false;
+        local function toggle(label, value, setter)
+            local holder = T{ value };
+            if imgui.Checkbox(label, holder) then setter(holder[1]); changed = true; end
+        end
+        local function slider_float(label, value, minimum, maximum, setter)
+            local holder = T{ value };
+            if imgui.SliderFloat(label, holder, minimum, maximum, '%.2f') then setter(holder[1]); changed = true; end
+        end
+        local function slider_int(label, value, minimum, maximum, setter)
+            local holder = T{ value };
+            if imgui.SliderInt(label, holder, minimum, maximum) then setter(holder[1]); changed = true; end
+        end
+
+        toggle('Enabled', enabled, function(v) enabled = v; end);
+        toggle('Show names', show_names, function(v) show_names = v; end);
+        toggle('Show KO marker', show_ko, function(v) show_ko = v; end);
+        toggle('Highlight targeted member', show_target, function(v) show_target = v; end);
+        toggle('Show resting state', show_resting, function(v) show_resting = v; end);
+        toggle('Show debuffs', show_debuffs, function(v) show_debuffs = v; end);
+        toggle('Show maintenance buffs', show_buffs, function(v) show_buffs = v; end);
+        toggle('Show TP readiness', show_tp_ready, function(v) show_tp_ready = v; end);
+        toggle('Low-HP pulse', low_hp_flash, function(v) low_hp_flash = v; end);
+        toggle('Fade near max distance', fade_distance, function(v) fade_distance = v; end);
+        toggle('Resolution-aware scaling', autoscale, function(v) autoscale = v; end);
+        imgui.Separator();
+        slider_float('Marker size', marker_scale, 0.5, 3.0, function(v) marker_scale = v; end);
+        slider_float('Marker height', marker_height, 0.0, 10.0, function(v) marker_height = v; end);
+        slider_float('Name size', name_scale, 0.75, 3.0, function(v) name_scale = v; end);
+        slider_float('Name distance', name_distance, 0.0, 50.0, function(v) name_distance = v; end);
+        slider_float('Maximum distance', max_distance, 1.0, 100.0, function(v) max_distance = v; end);
+        slider_int('Low HP percent', low_hp_threshold, 1, 100, function(v) low_hp_threshold = v; end);
+        slider_int('Opacity percent', opacity, 10, 100, function(v) opacity = v; end);
+        imgui.Separator();
+
+        local marker = u32_to_rgba(marker_color);
+        if imgui.ColorEdit4('Marker color', marker) then marker_color = rgba_to_u32(marker); changed = true; end
+        local rest = u32_to_rgba(resting_color);
+        if imgui.ColorEdit4('Resting color', rest) then resting_color = rgba_to_u32(rest); changed = true; end
+        local ko = u32_to_rgba(ko_color);
+        if imgui.ColorEdit4('KO color', ko) then ko_color = rgba_to_u32(ko); changed = true; end
+        local target = u32_to_rgba(target_color);
+        if imgui.ColorEdit4('Target highlight', target) then target_color = rgba_to_u32(target); changed = true; end
+
+        if imgui.Button('Reset defaults') then
+            settings.reset();
+            settings.reload();
+            changed = false;
+        end
+        imgui.SameLine();
+        if imgui.Button('Save now') then sync_settings(true); end
+        if changed then sync_settings(true); end
+    end
+    imgui.End();
 end
 
 local function state_word(value) return value and 'On' or 'Off'; end
@@ -315,11 +456,19 @@ local function parse_number(args, minimum, maximum)
     return value;
 end
 
+local function parse_color(args)
+    local r, g, b = tonumber(args[3]), tonumber(args[4]), tonumber(args[5]);
+    if r == nil or g == nil or b == nil or r < 0 or r > 255 or g < 0 or g > 255 or b < 0 or b > 255 then return nil; end
+    return bit.bor(math.floor(r), bit.lshift(math.floor(g), 8), bit.lshift(math.floor(b), 16), bit.lshift(255, 24));
+end
+
 local function print_status()
     report(('Enabled: %s | Names: %s | Size: %.2f | Height: %.2f | Name size: %.2f | Name distance: %.1f'):fmt(
         state_word(enabled), state_word(show_names), marker_scale, marker_height, name_scale, name_distance));
     report(('Low HP: %d%% | Flash: %s | Resting: %s | Debuffs: %s | Buffs: %s | TP: %s'):fmt(
         low_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
+    report(('KO: %s | Target: %s | Max distance: %.1f | Fade: %s | Opacity: %d%% | Autoscale: %s'):fmt(
+        state_word(show_ko), state_word(show_target), max_distance, state_word(fade_distance), opacity, state_word(autoscale)));
 end
 
 ashita.events.register('command', 'partybeacons_command', function(e)
@@ -332,8 +481,8 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     if cmd == 'toggle' or cmd == 'on' or cmd == 'off' then
         local value = cmd == 'toggle' and not enabled or cmd == 'on';
         enabled = value; changed = true; report('Markers: ' .. state_word(enabled));
-    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' then
-        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready })[cmd];
+    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' or cmd == 'ko' or cmd == 'target' or cmd == 'fade' or cmd == 'autoscale' then
+        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready, ko=show_ko, target=show_target, fade=fade_distance, autoscale=autoscale })[cmd];
         local value = parse_toggle(args, current);
         if value == nil then report('Invalid value. Use on, off, or toggle.'); return; end
         if cmd == 'names' then show_names = value;
@@ -341,10 +490,14 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'resting' then show_resting = value;
         elseif cmd == 'debuffs' then show_debuffs = value;
         elseif cmd == 'buffs' then show_buffs = value;
-        elseif cmd == 'tp' then show_tp_ready = value; end
+        elseif cmd == 'tp' then show_tp_ready = value;
+        elseif cmd == 'ko' then show_ko = value;
+        elseif cmd == 'target' then show_target = value;
+        elseif cmd == 'fade' then fade_distance = value;
+        elseif cmd == 'autoscale' then autoscale = value; end
         changed = true; report(cmd:ucfirst() .. ': ' .. state_word(value));
-    elseif cmd == 'size' or cmd == 'height' or cmd == 'namesize' or cmd == 'namedistance' or cmd == 'lowhp' then
-        local ranges = { size={0.5,3.0}, height={0.0,10.0}, namesize={0.75,3.0}, namedistance={0.0,50.0}, lowhp={1,100} };
+    elseif cmd == 'size' or cmd == 'height' or cmd == 'namesize' or cmd == 'namedistance' or cmd == 'lowhp' or cmd == 'maxdistance' or cmd == 'opacity' then
+        local ranges = { size={0.5,3.0}, height={0.0,10.0}, namesize={0.75,3.0}, namedistance={0.0,50.0}, lowhp={1,100}, maxdistance={1,100}, opacity={10,100} };
         local range = ranges[cmd];
         local value = parse_number(args, range[1], range[2]);
         if value == nil then report(('Invalid %s. Expected a number from %g to %g.'):fmt(cmd, range[1], range[2])); return; end
@@ -352,20 +505,35 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'height' then marker_height = value;
         elseif cmd == 'namesize' then name_scale = value;
         elseif cmd == 'namedistance' then name_distance = value;
-        elseif cmd == 'lowhp' then low_hp_threshold = value; end
-        changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, cmd == 'lowhp' and '%' or ''));
+        elseif cmd == 'lowhp' then low_hp_threshold = value;
+        elseif cmd == 'maxdistance' then max_distance = value;
+        elseif cmd == 'opacity' then opacity = value; end
+        changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, (cmd == 'lowhp' or cmd == 'opacity') and '%' or ''));
+    elseif cmd == 'color' or cmd == 'restcolor' or cmd == 'kocolor' or cmd == 'targetcolor' then
+        local value = parse_color(args);
+        if value == nil then report(('Usage: /pb %s <R 0-255> <G 0-255> <B 0-255>'):fmt(cmd)); return; end
+        if cmd == 'color' then marker_color = value;
+        elseif cmd == 'restcolor' then resting_color = value;
+        elseif cmd == 'kocolor' then ko_color = value;
+        elseif cmd == 'targetcolor' then target_color = value; end
+        changed = true; report(cmd:ucfirst() .. ' updated.');
+    elseif cmd == 'config' then
+        config_open[1] = not config_open[1]; report('Configuration window: ' .. state_word(config_open[1])); return;
+    elseif cmd == 'reload' then
+        settings.reload(); report('Settings reloaded from disk.'); return;
     elseif cmd == 'status' then
         print_status(); return;
     elseif cmd == 'reset' then
         settings.reset();
-        apply_settings(config);
-        settings.save();
+        settings.reload();
         report('Settings restored to defaults.');
         print_status(); return;
     elseif cmd == 'help' then
-        report('/pb [on|off|toggle|status|reset]');
-        report('/pb [names|flash|resting|debuffs|buffs|tp] [on|off|toggle]');
-        report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50 | lowhp 1-100');
+        report('/pb [on|off|toggle|config|status|reload|reset]');
+        report('/pb [names|flash|resting|debuffs|buffs|tp|ko|target|fade|autoscale] [on|off|toggle]');
+        report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50');
+        report('/pb lowhp 1-100 | maxdistance 1-100 | opacity 10-100');
+        report('/pb [color|restcolor|kocolor|targetcolor] <R> <G> <B>');
         return;
     else
         report('Unknown command: ' .. cmd .. '. Use /pb help.'); return;
@@ -378,15 +546,63 @@ local status_cache = {};
 local last_status_update = 0;
 local status_update_interval = 0.25;
 
+-- Rendered actor-origin offsets verified against the HorizonXI/Ashita build used for v2.2.x.
+local ACTOR_POS_X_OFFSET = 0x678;
+local ACTOR_POS_Y_OFFSET = 0x680;
+local ACTOR_POS_Z_OFFSET = 0x67C;
+local position_warning_reported = false;
+
+local function finite_coordinate(value)
+    return type(value) == 'number' and value == value and math.abs(value) < 100000;
+end
+
+local function read_member_position(entity)
+    local actor = tonumber(entity.ActorPointer) or 0;
+    if actor ~= 0 then
+        local ok, x, y, z = pcall(function()
+            return ashita.memory.read_float(actor + ACTOR_POS_X_OFFSET),
+                   ashita.memory.read_float(actor + ACTOR_POS_Y_OFFSET),
+                   ashita.memory.read_float(actor + ACTOR_POS_Z_OFFSET);
+        end);
+        if ok and finite_coordinate(x) and finite_coordinate(y) and finite_coordinate(z) then
+            position_warning_reported = false;
+            return x, y, z;
+        end
+    end
+
+    -- Safe fallback to the entity manager's local position if actor offsets become stale.
+    local ok, x, y, z = pcall(function()
+        local pos = entity.Movement.LocalPosition;
+        -- position_t is laid out and named X, Z, Y; preserve the actor-offset order.
+        return tonumber(pos.X), tonumber(pos.Z), tonumber(pos.Y);
+    end);
+    if ok and finite_coordinate(x) and finite_coordinate(y) and finite_coordinate(z) then
+        if not position_warning_reported then
+            report('Actor-position offsets were invalid; using the entity-position fallback.');
+            position_warning_reported = true;
+        end
+        return x, y, z;
+    end
+
+    if not position_warning_reported then
+        report('Could not read safe party-member coordinates; affected markers are skipped.');
+        position_warning_reported = true;
+    end
+    return nil;
+end
+
 ashita.events.register('d3d_present', 'partybeacons_present', function()
+    draw_config_window();
     if not enabled then return; end
     local device = d3d8.get_device();
+    if device == nil then return; end
     local rv, viewport = device:GetViewport();
     if rv ~= 0 or viewport == nil then return; end
     local _, view = device:GetTransform(ffi.C.D3DTS_VIEW);
     local _, projection = device:GetTransform(ffi.C.D3DTS_PROJECTION);
     if view == nil or projection == nil then return; end
     local view_projection = matrix_multiply(view, projection);
+    local render_scale = autoscale and math.max(0.75, math.min(2.0, viewport.Height / 1080)) or 1.0;
 
     local party = AshitaCore:GetMemoryManager():GetParty();
     local now = os.clock();
@@ -401,36 +617,46 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
         end
         last_status_update = now;
     end
+
     local entity_manager = AshitaCore:GetMemoryManager():GetEntity();
+    local target_manager = AshitaCore:GetMemoryManager():GetTarget();
+    local current_target_index = tonumber(target_manager:GetTargetIndex(0)) or 0;
     local draw = imgui.GetForegroundDrawList();
     for i = 1, 5 do
         if party:GetMemberIsActive(i) ~= 0 then
-            local index = party:GetMemberTargetIndex(i);
+            local index = tonumber(party:GetMemberTargetIndex(i)) or 0;
             local entity = index ~= 0 and GetEntity(index) or nil;
             if entity ~= nil and entity.ActorPointer ~= 0 then
-                -- Read the rendered actor origin. Movement.LocalPosition can lag or use a
-                -- different coordinate space, which makes screen-space markers drift.
-                local actor = entity.ActorPointer;
-                local world_x = ashita.memory.read_float(actor + 0x678);
-                local world_y = ashita.memory.read_float(actor + 0x680);
-                local world_z = ashita.memory.read_float(actor + 0x67C);
-                local race_offset = race_height_offsets[tonumber(entity.Race) or 0] or 0;
-                local effective_height = marker_height + race_offset;
-                -- FFXI's actor-space vertical axis projects opposite the intuitive sign here.
-                local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view_projection, viewport.Width, viewport.Height);
-                if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
-                    local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
-                    local name = distance >= name_distance and party:GetMemberName(i) or nil;
-                    local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
-                    local low_hp = hp_percent > 0 and hp_percent <= low_hp_threshold;
-                    local should_pulse = low_hp and low_hp_flash;
-                    -- Entity status 33 is the FFXI healing/resting state entered with /heal.
-                    local resting = show_resting and tonumber(entity_manager:GetStatus(index)) == 33;
-                    local cached = status_cache[i] or { debuffs = {}, buffs = {} };
-                    local debuffs = show_debuffs and cached.debuffs or {};
-                    local buffs = show_buffs and cached.buffs or {};
-                    local tp_value = show_tp_ready and (tonumber(party:GetMemberTP(i)) or 0) or nil;
-                    draw_marker(draw, sx, sy, name, low_hp, should_pulse, resting, debuffs, buffs, tp_value);
+                local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
+                if distance <= max_distance then
+                    local world_x, world_y, world_z = read_member_position(entity);
+                    if world_x ~= nil then
+                        local race_offset = race_height_offsets[tonumber(entity.Race) or 0] or 0;
+                        local effective_height = marker_height + race_offset;
+                        local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view_projection, viewport.Width, viewport.Height);
+                        if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
+                            local name = distance >= name_distance and party:GetMemberName(i) or nil;
+                            local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
+                            local ko = show_ko and hp_percent == 0;
+                            local low_hp = hp_percent > 0 and hp_percent <= low_hp_threshold;
+                            local should_pulse = low_hp and low_hp_flash;
+                            local resting = show_resting and not ko and tonumber(entity_manager:GetStatus(index)) == 33;
+                            local targeted = show_target and index == current_target_index;
+                            local cached = status_cache[i] or { debuffs = {}, buffs = {} };
+                            local debuffs = show_debuffs and not ko and cached.debuffs or {};
+                            local buffs = show_buffs and not ko and cached.buffs or {};
+                            local tp_value = show_tp_ready and not ko and (tonumber(party:GetMemberTP(i)) or 0) or nil;
+                            local fade_factor = 1.0;
+                            if fade_distance and max_distance > 0 then
+                                local fade_start = max_distance * 0.70;
+                                if distance > fade_start then
+                                    fade_factor = math.max(0.15, 1.0 - ((distance - fade_start) / math.max(max_distance - fade_start, 0.01)) * 0.85);
+                                end
+                            end
+                            local alpha_factor = (opacity / 100) * fade_factor;
+                            draw_marker(draw, sx, sy, name, low_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor);
+                        end
+                    end
                 end
             end
         end

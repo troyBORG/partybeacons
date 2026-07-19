@@ -1,58 +1,129 @@
 # PartyBeacons — Ashita v4
 
-Party-only world-space markers for nearby, loaded party members. The normal marker is translucent neon magenta-purple and renders in the foreground, so it remains visible when a character model is hidden behind terrain or geometry.
+Party-only world-space markers for nearby, loaded party members. PartyBeacons is passive: it does not target, move, cast, inject packets, or provide off-screen radar.
 
 ## Install
 
 1. Extract `partybeacons` into `Ashita/addons/`.
-2. Run `/addon load partybeacons` in game.
-3. Add that command to your Ashita startup script if you want automatic loading.
+2. Run `/addon load partybeacons`.
+3. Add `/addon load partybeacons` to the custom addon section of the Ashita startup script if desired.
 
-Settings persist per character through Ashita's `settings` library under `config/addons/`.
+To upgrade an existing copy, replace the entire `partybeacons` directory and run:
+
+```text
+/addon reload partybeacons
+```
+
+Settings persist per character through Ashita's stock `settings` library under `config/addons/`. Existing v2.2 settings are retained; new v2.3 settings receive safe defaults.
 
 ## Display behavior
 
-- Marker height adjusts by character race.
-- Names appear only when the member is at least the configured `namedistance` away.
-- Low-HP members turn red. `flash` controls only the pulse animation; the warning remains when flashing is disabled.
-- Resting members use a bobbing cyan marker.
-- WHM-relevant debuffs appear on the right, prioritized by urgency.
-- Tracked maintenance buffs appear on the left: Haste, Regen, Refresh, Protect, Shell, Stoneskin, Blink, Aquaveil, Invisible, Sneak, and Deodorize.
-- At 1000+ TP, a badge shows the actual displayed TP percentage with a gold → orange → magenta-red gradient through 3000 TP.
+- Race-adjusted marker placement above nearby party members.
+- Configurable name labels and name-display distance.
+- Red low-HP warning; disabling `flash` stops only animation, not the warning color.
+- **KO override:** a dark marker and prominent `KO` badge supersede resting, TP, buffs, and debuffs.
+- Resting members receive a bobbing cyan marker without `Zzz` text, avoiding confusion with Sleep.
+- WHM-relevant debuffs appear on the right. **Doom now has first priority and a pulsing border.**
+- Maintenance buffs appear on the left: Haste, Regen, Refresh, Protect, Shell, Stoneskin, Blink, Aquaveil, Invisible, Sneak, and Deodorize.
+- At 1000+ TP, a badge shows TP percentage with a gold → orange → magenta-red gradient.
+- The currently targeted party member receives a configurable outer ring.
+- Markers stop at `maxdistance` and can fade smoothly over the final 30% of that range.
+- Optional resolution-aware scaling uses 1080p viewport height as the baseline, clamped to avoid absurd sizing.
+
+## Graphical configuration
+
+```text
+/pb config
+```
+
+The window controls visibility, marker/name scale, height, name and maximum distances, low-HP threshold, opacity, autoscaling, fading, KO/target behavior, status displays, and marker/resting/KO/target colors. Changes save immediately.
 
 ## Commands
 
-- `/pb` or `/pb toggle` — toggle all markers
-- `/pb on|off`
-- `/pb status` — print every current setting
-- `/pb reset` — restore defaults
-- `/pb help`
+```text
+/pb on|off|toggle
+/pb config
+/pb status
+/pb reload
+/pb reset
+/pb help
+```
 
 Boolean settings accept `on`, `off`, or `toggle`:
 
-- `/pb names on|off|toggle`
-- `/pb flash on|off|toggle`
-- `/pb resting on|off|toggle`
-- `/pb debuffs on|off|toggle`
-- `/pb buffs on|off|toggle`
-- `/pb tp on|off|toggle`
+```text
+/pb names on|off|toggle
+/pb flash on|off|toggle
+/pb resting on|off|toggle
+/pb debuffs on|off|toggle
+/pb buffs on|off|toggle
+/pb tp on|off|toggle
+/pb ko on|off|toggle
+/pb target on|off|toggle
+/pb fade on|off|toggle
+/pb autoscale on|off|toggle
+```
 
 Numeric settings:
 
-- `/pb size 0.5-3`
-- `/pb height 0-10`
-- `/pb namesize 0.75-3`
-- `/pb namedistance 0-50`
-- `/pb lowhp 1-100`
+```text
+/pb size 0.5-3
+/pb height 0-10
+/pb namesize 0.75-3
+/pb namedistance 0-50
+/pb lowhp 1-100
+/pb maxdistance 1-100
+/pb opacity 10-100
+```
+
+Color settings use decimal RGB channels:
+
+```text
+/pb color R G B
+/pb restcolor R G B
+/pb kocolor R G B
+/pb targetcolor R G B
+```
 
 Invalid and unknown commands report an error and never toggle the addon as a side effect.
 
+## Position-read safety
+
+Accurate actor placement uses three named, read-only actor-origin offsets. Every result is checked for failed reads, NaN, and absurd coordinates. If those offsets become stale, PartyBeacons falls back to Ashita's entity `LocalPosition` and prints one warning rather than failing every frame. If neither source is safe, only the affected marker is skipped.
+
 ## Limits
 
-FFXI only creates local entities for players close enough to the client. Party members in another zone—or beyond entity-loading range—cannot receive a marker.
+FFXI creates local entities only for players close enough to the client. Party members in another zone—or beyond entity-loading range—cannot receive a marker.
 
-Party status packets provide effect IDs but not remaining durations, so PartyBeacons cannot truthfully show expiry countdowns for other members. Status badges update four times per second; marker projection and animation render every frame.
+Party status packets provide effect IDs but not trustworthy remaining durations, so PartyBeacons does not fabricate expiry countdowns. Status badges refresh four times per second; projection and animation render each frame.
 
-This addon does not automate actions, movement, targeting, or packet injection. It intentionally does not add off-screen radar arrows.
+Target highlighting is visual only. PartyBeacons never changes the selected target.
 
-Target: Ashita v4.16.
+Alliance support is intentionally deferred: 17 foreground beacons need separate clutter and status-availability testing.
+
+## Compatibility and verification
+
+Developed against the APIs and annotations in the public Ashita v4 repository at commit `2e4b9c8` (2026-06-15), following release `v4.3.1.1` (2026-06-04). HorizonXI may bundle a different build. Static Lua compilation and package integrity are checked before release; live KO, target, fading, configuration-window, and fallback behavior must still be verified in the user's current HorizonXI/Ashita runtime.
+
+## Changelog
+
+### 2.3.0
+
+- Added KO marker and command.
+- Added `/pb config` graphical settings window.
+- Added maximum distance and smooth distance fading.
+- Added targeted-party-member highlight.
+- Added custom primary colors and global opacity controls.
+- Added `/pb reload`.
+- Moved Doom ahead of Sleep and gave it a pulsing border.
+- Added viewport-height autoscaling.
+- Replaced character-count text centering with ImGui text measurement when available.
+- Named and guarded actor-position offsets, with a safe entity-position fallback and one-time warnings.
+
+### 2.2.4
+
+- Removed the resting `Zzz` label while preserving the cyan bobbing resting treatment.
+
+## License
+
+MIT. See `LICENSE`.
