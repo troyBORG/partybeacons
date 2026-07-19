@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.2.0';
+addon.version = '2.2.1';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -224,14 +224,14 @@ local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp
     end
     if tp_value ~= nil and tp_value >= 1000 then
         local font = imgui.GetFont();
-        local tsize = imgui.GetFontSize() * 0.69;
+        local tsize = imgui.GetFontSize() * 0.805;
         local label = ('TP %d%%'):fmt(math.floor(tp_value / 10));
-        local width = #label * tsize * 0.55 + 9;
+        local width = #label * tsize * 0.55 + 11;
         local tx, ty = x - width * 0.5, y + s * 0.35;
         local color = tp_color(tp_value);
-        draw:AddRectFilled({tx, ty}, {tx + width, ty + tsize + 5}, 0xD0000000, 4);
-        draw:AddRectFilled({tx + 1, ty + 1}, {tx + width - 1, ty + tsize + 4}, color, 3);
-        draw:AddText(font, tsize, {tx + 4, ty + 2}, 0xFF202020, label, 0, nil);
+        draw:AddRectFilled({tx, ty}, {tx + width, ty + tsize + 6}, 0xD0000000, 4);
+        draw:AddRectFilled({tx + 1, ty + 1}, {tx + width - 1, ty + tsize + 5}, color, 3);
+        draw:AddText(font, tsize, {tx + 5, ty + 3}, 0xFF202020, label, 0, nil);
     end
     if show_names and name ~= nil and #name > 0 then
         local font = imgui.GetFont();
