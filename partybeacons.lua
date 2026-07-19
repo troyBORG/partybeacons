@@ -15,6 +15,13 @@ local show_names = true;
 local marker_scale = 1.65;
 local marker_height = 1.75;
 local name_scale = 1.5;
+local race_height_offsets = {
+    [1] = 0.00, [2] = 0.00, -- Hume
+    [3] = 0.35, [4] = 0.30, -- Elvaan
+    [5] = -0.65, [6] = -0.65, -- Tarutaru
+    [7] = -0.10, -- Mithra
+    [8] = 0.40, -- Galka
+};
 -- ImGui colors are ABGR. Translucent neon magenta-purple (#F000FF, ~78% opacity).
 local marker_color = 0xC8FF00F0;
 
@@ -77,12 +84,16 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     local cmd = (#args >= 2 and args[2]:lower()) or 'toggle';
     if cmd == 'on' then enabled = true;
     elseif cmd == 'off' then enabled = false;
-    elseif cmd == 'names' then show_names = not show_names;
+    elseif cmd == 'names' then
+        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
+        if value == 'on' then show_names = true;
+        elseif value == 'off' then show_names = false;
+        else show_names = not show_names; end
     elseif cmd == 'size' and #args >= 3 then marker_scale = math.max(0.5, math.min(3.0, tonumber(args[3]) or 1.65));
     elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 1.75));
     elseif cmd == 'namesize' and #args >= 3 then name_scale = math.max(0.75, math.min(3.0, tonumber(args[3]) or 1.5));
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names|size 0.5-3|height 0-10|namesize 0.75-3]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names on|off|toggle|size 0.5-3|height 0-10|namesize 0.75-3]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
@@ -110,8 +121,10 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                 local world_x = ashita.memory.read_float(actor + 0x678);
                 local world_y = ashita.memory.read_float(actor + 0x680);
                 local world_z = ashita.memory.read_float(actor + 0x67C);
+                local race_offset = race_height_offsets[tonumber(entity.Race) or 0] or 0;
+                local effective_height = marker_height + race_offset;
                 -- FFXI's actor-space vertical axis projects opposite the intuitive sign here.
-                local sx, sy, depth = world_to_screen(world_x, world_y, world_z - marker_height, view, projection, viewport.Width, viewport.Height);
+                local sx, sy, depth = world_to_screen(world_x, world_y, world_z - effective_height, view, projection, viewport.Width, viewport.Height);
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
                     draw_marker(draw, sx, sy, party:GetMemberName(i));
                 end
