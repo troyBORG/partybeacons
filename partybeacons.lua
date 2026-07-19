@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '1.8.0';
+addon.version = '1.9.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -19,7 +19,38 @@ local name_distance = 10.0;
 local low_hp_threshold = 30;
 local low_hp_flash = true;
 local show_resting = true;
+local show_debuffs = true;
 local resting_color = 0xC8FFD85A; -- translucent cyan-blue (ABGR)
+
+-- WHM-relevant removable effects, ordered by urgency. IDs are FFXI status IDs.
+local removable_debuffs = {
+    [2]  = { label = 'SLEEP', color = 0xE85A5AFF },
+    [15] = { label = 'DOOM',  color = 0xE82020FF },
+    [7]  = { label = 'STONE', color = 0xE87070FF },
+    [6]  = { label = 'SIL',   color = 0xE8D060FF },
+    [4]  = { label = 'PARA',  color = 0xE8FF70D0 },
+    [5]  = { label = 'BLIND', color = 0xE85050B0 },
+    [3]  = { label = 'POISON',color = 0xE850C050 },
+    [9]  = { label = 'CURSE', color = 0xE88030A0 },
+    [8]  = { label = 'VIRUS', color = 0xE840A0A0 },
+    [13] = { label = 'SLOW',  color = 0xE840A0FF },
+    [11] = { label = 'BIND',  color = 0xE8A08040 },
+    [12] = { label = 'WEIGHT',color = 0xE8808080 },
+    [128]= { label = 'BURN',  color = 0xE84070FF },
+    [129]= { label = 'FROST', color = 0xE8FFB060 },
+    [130]= { label = 'CHOKE', color = 0xE860C080 },
+    [131]= { label = 'RASP',  color = 0xE85080B0 },
+    [132]= { label = 'SHOCK', color = 0xE8D050E0 },
+    [133]= { label = 'DROWN', color = 0xE8D09040 },
+    [147]= { label = 'ATK-',  color = 0xE85070C0 },
+    [148]= { label = 'ACC-',  color = 0xE85070C0 },
+    [149]= { label = 'DEF-',  color = 0xE85070C0 },
+    [150]= { label = 'EVA-',  color = 0xE85070C0 },
+    [174]= { label = 'MATK-', color = 0xE85070C0 },
+    [175]= { label = 'MDEF-', color = 0xE85070C0 },
+};
+local debuff_priority = { 2, 15, 7, 6, 4, 5, 3, 9, 8, 13, 11, 12, 147, 149, 148, 150, 174, 175, 128, 129, 130, 131, 132, 133 };
+
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
     [3] = 0.35, [4] = 0.30, -- Elvaan
@@ -64,7 +95,40 @@ local function world_to_screen(x, y, z, view, projection, width, height)
     return (nx + 1) * 0.5 * width, (1 - ny) * 0.5 * height, nz;
 end
 
-local function draw_marker(draw, x, y, name, low_hp, resting)
+local function get_member_debuffs(party, member_index)
+    local server_id = party:GetMemberServerId(member_index);
+    local status_index = nil;
+    for i = 0, 4 do
+        if tonumber(party:GetStatusIconsServerId(i)) == tonumber(server_id) then
+            status_index = i;
+            break;
+        end
+    end
+    if status_index == nil then return {}; end
+
+    local icons_lo = party:GetStatusIcons(status_index);
+    local icons_hi = party:GetStatusIconsBitMask(status_index);
+    local present = {};
+    for b = 0, 31 do
+        local high_bits;
+        if b < 16 then
+            high_bits = bit.lshift(bit.band(bit.rshift(icons_hi, 2 * b), 3), 8);
+        else
+            local upper = math.floor(icons_hi / 0xFFFFFFFF);
+            high_bits = bit.lshift(bit.band(bit.rshift(upper, 2 * (b - 16)), 3), 8);
+        end
+        local id = tonumber(icons_lo[b + 1]) + high_bits;
+        if removable_debuffs[id] ~= nil then present[id] = true; end
+    end
+
+    local result = {};
+    for _, id in ipairs(debuff_priority) do
+        if present[id] then table.insert(result, removable_debuffs[id]); end
+    end
+    return result;
+end
+
+local function draw_marker(draw, x, y, name, low_hp, resting, debuffs)
     local pulse = low_hp and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
     local rest_bob = resting and not low_hp and math.sin(os.clock() * 2.5) * 3.0 or 0;
     y = y + rest_bob;
@@ -87,6 +151,21 @@ local function draw_marker(draw, x, y, name, low_hp, resting)
         local zx, zy = x + s * 0.55, y - s * 2.65;
         draw:AddText(font, zsize, {zx + 2, zy + 2}, 0xD0000000, 'Zzz', 0, nil);
         draw:AddText(font, zsize, {zx, zy}, 0xFFFFFFFF, 'Zzz', 0, nil);
+    end
+    if debuffs ~= nil and #debuffs > 0 then
+        local font = imgui.GetFont();
+        local badge_size = imgui.GetFontSize() * 0.90;
+        local by = y - s * 1.15;
+        for i, debuff in ipairs(debuffs) do
+            if i > 4 then break; end -- keep the beacon readable during status-effect soup
+            local label = debuff.label;
+            local width = #label * badge_size * 0.56 + 10;
+            local bx = x + s * 1.25;
+            draw:AddRectFilled({bx, by}, {bx + width, by + badge_size + 7}, 0xD0000000, 4);
+            draw:AddRectFilled({bx + 1, by + 1}, {bx + width - 1, by + badge_size + 6}, debuff.color, 3);
+            draw:AddText(font, badge_size, {bx + 5, by + 3}, 0xFFFFFFFF, label, 0, nil);
+            by = by + badge_size + 10;
+        end
     end
     if show_names and name ~= nil and #name > 0 then
         local font = imgui.GetFont();
@@ -126,8 +205,13 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         if value == 'on' then show_resting = true;
         elseif value == 'off' then show_resting = false;
         else show_resting = not show_resting; end
+    elseif cmd == 'debuffs' then
+        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
+        if value == 'on' then show_debuffs = true;
+        elseif value == 'off' then show_debuffs = false;
+        else show_debuffs = not show_debuffs; end
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|names|size|height|namesize|namedistance|lowhp|flash|resting on|off]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|names|size|height|namesize|namedistance|lowhp|flash|resting|debuffs on|off]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
@@ -167,7 +251,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                     local low_hp = low_hp_flash and hp_percent > 0 and hp_percent <= low_hp_threshold;
                     -- Entity status 33 is the FFXI healing/resting state entered with /heal.
                     local resting = show_resting and tonumber(entity_manager:GetStatus(index)) == 33;
-                    draw_marker(draw, sx, sy, name, low_hp, resting);
+                    local debuffs = show_debuffs and get_member_debuffs(party, i) or {};
+                    draw_marker(draw, sx, sy, name, low_hp, resting, debuffs);
                 end
             end
         end
