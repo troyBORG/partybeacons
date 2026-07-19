@@ -16,6 +16,8 @@ local marker_scale = 1.65;
 local marker_height = 1.75;
 local name_scale = 1.5;
 local name_distance = 10.0;
+local low_hp_threshold = 30;
+local low_hp_flash = true;
 local race_height_offsets = {
     [1] = 0.00, [2] = 0.00, -- Hume
     [3] = 0.35, [4] = 0.30, -- Elvaan
@@ -60,13 +62,21 @@ local function world_to_screen(x, y, z, view, projection, width, height)
     return (nx + 1) * 0.5 * width, (1 - ny) * 0.5 * height, nz;
 end
 
-local function draw_marker(draw, x, y, name)
-    local s = 10 * marker_scale;
+local function draw_marker(draw, x, y, name, low_hp)
+    local pulse = low_hp and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
+    local s = 10 * marker_scale * (1.0 + pulse * 0.28);
     local outline = 0xE0000000;
+    -- Pulse from neon magenta toward bright white as HP becomes urgent.
+    local color = marker_color;
+    if low_hp then
+        local channel = math.floor(80 + pulse * 175);
+        local alpha = math.floor(145 + pulse * 110);
+        color = bit.bor(bit.lshift(alpha, 24), bit.lshift(255, 16), bit.lshift(channel, 8), 255);
+    end
     draw:AddTriangleFilled({x, y}, {x-s, y-s*1.45}, {x+s, y-s*1.45}, outline);
-    draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, marker_color);
+    draw:AddTriangleFilled({x, y-2}, {x-s+2, y-s*1.45+2}, {x+s-2, y-s*1.45+2}, color);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
-    draw:AddCircleFilled({x, y-s*1.75}, s*0.30, marker_color, 16);
+    draw:AddCircleFilled({x, y-s*1.75}, s*0.30, color, 16);
     if show_names and name ~= nil and #name > 0 then
         local font = imgui.GetFont();
         local font_size = imgui.GetFontSize() * name_scale;
@@ -94,8 +104,14 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 1.75));
     elseif cmd == 'namesize' and #args >= 3 then name_scale = math.max(0.75, math.min(3.0, tonumber(args[3]) or 1.5));
     elseif cmd == 'namedistance' and #args >= 3 then name_distance = math.max(0.0, math.min(50.0, tonumber(args[3]) or 10.0));
+    elseif cmd == 'lowhp' and #args >= 3 then low_hp_threshold = math.max(1, math.min(100, tonumber(args[3]) or 30));
+    elseif cmd == 'flash' then
+        local value = (#args >= 3 and args[3]:lower()) or 'toggle';
+        if value == 'on' then low_hp_flash = true;
+        elseif value == 'off' then low_hp_flash = false;
+        else low_hp_flash = not low_hp_flash; end
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names on|off|toggle|size 0.5-3|height 0-10|namesize 0.75-3|namedistance 0-50]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|names on|off|size|height|namesize|namedistance|lowhp 1-100|flash on|off]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
@@ -130,7 +146,9 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                 if sx ~= nil and depth >= 0 and depth <= 1 and sx >= 0 and sx <= viewport.Width and sy >= 0 and sy <= viewport.Height then
                     local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
                     local name = distance >= name_distance and party:GetMemberName(i) or nil;
-                    draw_marker(draw, sx, sy, name);
+                    local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
+                    local low_hp = low_hp_flash and hp_percent > 0 and hp_percent <= low_hp_threshold;
+                    draw_marker(draw, sx, sy, name, low_hp);
                 end
             end
         end
