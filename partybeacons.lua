@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.1.2';
+addon.version = '2.2.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -150,7 +150,25 @@ local function get_member_debuffs(party, member_index)
     return debuffs, buffs;
 end
 
-local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp_ready)
+local function tp_color(tp)
+    local clamped = math.max(1000, math.min(3000, tp));
+    local r1, g1, b1, r2, g2, b2, t;
+    if clamped <= 2000 then
+        r1, g1, b1 = 255, 210, 64;   -- gold
+        r2, g2, b2 = 255, 128, 32;   -- orange
+        t = (clamped - 1000) / 1000;
+    else
+        r1, g1, b1 = 255, 128, 32;   -- orange
+        r2, g2, b2 = 255, 32, 96;    -- hot magenta-red
+        t = (clamped - 2000) / 1000;
+    end
+    local r = math.floor(r1 + (r2 - r1) * t);
+    local g = math.floor(g1 + (g2 - g1) * t);
+    local b = math.floor(b1 + (b2 - b1) * t);
+    return bit.bor(bit.lshift(232, 24), bit.lshift(b, 16), bit.lshift(g, 8), r);
+end
+
+local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp_value)
     local pulse = low_hp and ((math.sin(os.clock() * 7.0) + 1.0) * 0.5) or 0;
     local rest_bob = resting and not low_hp and math.sin(os.clock() * 2.5) * 3.0 or 0;
     y = y + rest_bob;
@@ -204,14 +222,15 @@ local function draw_marker(draw, x, y, name, low_hp, resting, debuffs, buffs, tp
             by = by + badge_size + 9;
         end
     end
-    if tp_ready then
+    if tp_value ~= nil and tp_value >= 1000 then
         local font = imgui.GetFont();
         local tsize = imgui.GetFontSize() * 0.69;
-        local label = 'TP READY';
+        local label = ('TP %d%%'):fmt(math.floor(tp_value / 10));
         local width = #label * tsize * 0.55 + 9;
         local tx, ty = x - width * 0.5, y + s * 0.35;
+        local color = tp_color(tp_value);
         draw:AddRectFilled({tx, ty}, {tx + width, ty + tsize + 5}, 0xD0000000, 4);
-        draw:AddRectFilled({tx + 1, ty + 1}, {tx + width - 1, ty + tsize + 4}, 0xE840C8FF, 3);
+        draw:AddRectFilled({tx + 1, ty + 1}, {tx + width - 1, ty + tsize + 4}, color, 3);
         draw:AddText(font, tsize, {tx + 4, ty + 2}, 0xFF202020, label, 0, nil);
     end
     if show_names and name ~= nil and #name > 0 then
@@ -311,8 +330,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                     local debuffs, buffs = get_member_debuffs(party, i);
                     if not show_debuffs then debuffs = {}; end
                     if not show_buffs then buffs = {}; end
-                    local tp_ready = show_tp_ready and (tonumber(party:GetMemberTP(i)) or 0) >= 1000;
-                    draw_marker(draw, sx, sy, name, low_hp, resting, debuffs, buffs, tp_ready);
+                    local tp_value = show_tp_ready and (tonumber(party:GetMemberTP(i)) or 0) or nil;
+                    draw_marker(draw, sx, sy, name, low_hp, resting, debuffs, buffs, tp_value);
                 end
             end
         end
