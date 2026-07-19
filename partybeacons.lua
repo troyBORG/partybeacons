@@ -13,7 +13,8 @@ local imgui = require('imgui');
 local enabled = true;
 local show_names = true;
 local marker_scale = 1.65;
-local marker_height = 3.35;
+local marker_height = 1.75;
+local name_scale = 1.5;
 -- ImGui colors are ABGR. Translucent neon magenta-purple (#F000FF, ~78% opacity).
 local marker_color = 0xC8FF00F0;
 
@@ -59,8 +60,13 @@ local function draw_marker(draw, x, y, name)
     draw:AddCircleFilled({x, y-s*1.75}, s*0.42, outline, 16);
     draw:AddCircleFilled({x, y-s*1.75}, s*0.30, marker_color, 16);
     if show_names and name ~= nil and #name > 0 then
-        draw:AddText({x - (#name * 3), y-s*3.2}, 0xFF000000, name);
-        draw:AddText({x - (#name * 3) - 1, y-s*3.2-1}, 0xFFFFFFFF, name);
+        local font = imgui.GetFont();
+        local font_size = imgui.GetFontSize() * name_scale;
+        local tx = x - (#name * font_size * 0.27);
+        local ty = y - s * 3.35 - font_size;
+        -- Two-pixel shadow keeps the larger label readable against bright zones.
+        draw:AddText(font, font_size, {tx + 2, ty + 2}, 0xD0000000, name, 0, nil);
+        draw:AddText(font, font_size, {tx, ty}, 0xFFFFFFFF, name, 0, nil);
     end
 end
 
@@ -73,9 +79,10 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     elseif cmd == 'off' then enabled = false;
     elseif cmd == 'names' then show_names = not show_names;
     elseif cmd == 'size' and #args >= 3 then marker_scale = math.max(0.5, math.min(3.0, tonumber(args[3]) or 1.65));
-    elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 3.35));
+    elseif cmd == 'height' and #args >= 3 then marker_height = math.max(0.0, math.min(10.0, tonumber(args[3]) or 1.75));
+    elseif cmd == 'namesize' and #args >= 3 then name_scale = math.max(0.75, math.min(3.0, tonumber(args[3]) or 1.5));
     elseif cmd == 'help' then
-        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names|size 0.5-3|height 0-10]')));
+        print(chat.header(addon.name):append(chat.message('/pb [on|off|toggle|names|size 0.5-3|height 0-10|namesize 0.75-3]')));
         return;
     else enabled = not enabled; end
     print(chat.header(addon.name):append(chat.message(enabled and 'Enabled.' or 'Disabled.')));
