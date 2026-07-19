@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.2.2';
+addon.version = '2.2.3';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -87,30 +87,30 @@ end);
 
 -- WHM-relevant removable effects, ordered by urgency. IDs are FFXI status IDs.
 local removable_debuffs = {
-    [2]  = { label = 'SLEEP', color = 0xE85A5AFF },
-    [15] = { label = 'DOOM',  color = 0xE82020FF },
-    [7]  = { label = 'STONE', color = 0xE87070FF },
-    [6]  = { label = 'SIL',   color = 0xE8D060FF },
-    [4]  = { label = 'PARA',  color = 0xE8FF70D0 },
-    [5]  = { label = 'BLIND', color = 0xE85050B0 },
-    [3]  = { label = 'POISON',color = 0xE850C050 },
-    [9]  = { label = 'CURSE', color = 0xE88030A0 },
-    [8]  = { label = 'VIRUS', color = 0xE840A0A0 },
-    [13] = { label = 'SLOW',  color = 0xE840A0FF },
-    [11] = { label = 'BIND',  color = 0xE8A08040 },
-    [12] = { label = 'WEIGHT',color = 0xE8808080 },
-    [128]= { label = 'BURN',  color = 0xE84070FF },
-    [129]= { label = 'FROST', color = 0xE8FFB060 },
-    [130]= { label = 'CHOKE', color = 0xE860C080 },
-    [131]= { label = 'RASP',  color = 0xE85080B0 },
-    [132]= { label = 'SHOCK', color = 0xE8D050E0 },
-    [133]= { label = 'DROWN', color = 0xE8D09040 },
-    [147]= { label = 'ATK-',  color = 0xE85070C0 },
-    [148]= { label = 'ACC-',  color = 0xE85070C0 },
-    [149]= { label = 'DEF-',  color = 0xE85070C0 },
-    [150]= { label = 'EVA-',  color = 0xE85070C0 },
-    [174]= { label = 'MATK-', color = 0xE85070C0 },
-    [175]= { label = 'MDEF-', color = 0xE85070C0 },
+    [2]  = { label = 'SLEEP', color = 0xE87040FF }, -- hot red
+    [15] = { label = 'DOOM',  color = 0xE83020FF },
+    [7]  = { label = 'STONE', color = 0xE86060D0 },
+    [6]  = { label = 'SIL',   color = 0xE85050D0 },
+    [4]  = { label = 'PARA',  color = 0xE88040E0 },
+    [5]  = { label = 'BLIND', color = 0xE8503090 },
+    [3]  = { label = 'POISON',color = 0xE84040E8 },
+    [9]  = { label = 'CURSE', color = 0xE8703090 },
+    [8]  = { label = 'VIRUS', color = 0xE85070C0 },
+    [13] = { label = 'SLOW',  color = 0xE84080E0 },
+    [11] = { label = 'BIND',  color = 0xE84070C0 },
+    [12] = { label = 'WEIGHT',color = 0xE8506090 },
+    [128]= { label = 'BURN',  color = 0xE83070F0 },
+    [129]= { label = 'FROST', color = 0xE8D070D0 },
+    [130]= { label = 'CHOKE', color = 0xE85080C0 },
+    [131]= { label = 'RASP',  color = 0xE84070A0 },
+    [132]= { label = 'SHOCK', color = 0xE87050E0 },
+    [133]= { label = 'DROWN', color = 0xE8905080 },
+    [147]= { label = 'ATK-',  color = 0xE85050B0 },
+    [148]= { label = 'ACC-',  color = 0xE85050B0 },
+    [149]= { label = 'DEF-',  color = 0xE85050B0 },
+    [150]= { label = 'EVA-',  color = 0xE85050B0 },
+    [174]= { label = 'MATK-', color = 0xE85050B0 },
+    [175]= { label = 'MDEF-', color = 0xE85050B0 },
 };
 local debuff_priority = { 2, 15, 7, 6, 4, 5, 3, 9, 8, 13, 11, 12, 147, 149, 148, 150, 174, 175, 128, 129, 130, 131, 132, 133 };
 
