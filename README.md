@@ -14,13 +14,14 @@ To upgrade an existing copy, replace the entire `partybeacons` directory and run
 /addon reload partybeacons
 ```
 
-Settings persist per character through Ashita's stock `settings` library under `config/addons/`. Existing v2.2 settings are retained; new v2.3 settings receive safe defaults.
+Settings persist per character through Ashita's stock `settings` library under `config/addons/`. Existing settings are retained; new v2.3 settings receive safe defaults.
 
 ## Display behavior
 
 - Race-adjusted marker placement above nearby party members.
 - Configurable name labels and name-display distance.
-- Red low-HP warning; disabling `flash` stops only animation, not the warning color.
+- Amber warning from 31–50% HP with a slow, shallow pulse; red warning at 1–30% HP keeps the faster, stronger flash.
+- Disabling `flash` stops both HP animations without removing their amber/red warning colors.
 - **KO override:** a dark marker and prominent `KO` badge supersede resting, TP, buffs, and debuffs.
 - Resting members receive a bobbing cyan marker without `Zzz` text, avoiding confusion with Sleep.
 - WHM-relevant debuffs appear on the right. **Doom now has first priority and a pulsing border.**
@@ -36,7 +37,7 @@ Settings persist per character through Ashita's stock `settings` library under `
 /pb config
 ```
 
-The window controls visibility, marker/name scale, height, name and maximum distances, low-HP threshold, opacity, autoscaling, fading, KO/target behavior, status displays, and marker/resting/KO/target colors. Changes save immediately.
+The window controls visibility, marker/name scale, height, name and maximum distances, red/orange HP thresholds, opacity, autoscaling, fading, KO/target behavior, status displays, and marker/resting/KO/target colors. Changes save immediately.
 
 ## Commands
 
@@ -73,6 +74,7 @@ Numeric settings:
 /pb namesize 0.75-3
 /pb namedistance 0-50
 /pb lowhp 1-100
+/pb orangehp 1-100
 /pb maxdistance 1-100
 /pb opacity 10-100
 ```
@@ -90,7 +92,7 @@ Invalid and unknown commands report an error and never toggle the addon as a sid
 
 ## Safe visual test mode
 
-`/pb test` toggles a synthetic, screen-space gallery containing normal, targeted, resting, low-HP with Doom/Sleep, and KO examples. It uses the current sizes, colors, opacity, name visibility, and autoscaling, so the complete presentation can be tested while solo.
+`/pb test` toggles a synthetic, screen-space gallery containing normal, targeted, resting, orange-HP, red low-HP with Doom/Sleep, and KO examples. It uses the current sizes, colors, opacity, name visibility, and autoscaling, so the complete presentation can be tested while solo.
 
 The gallery does not enumerate, inspect, or mark non-party players. Production world-space markers remain party-only; this preserves the addon's stated boundary instead of disguising non-party tracking as debugging.
 
@@ -113,6 +115,13 @@ Alliance support is intentionally deferred: 17 foreground beacons need separate 
 Developed against the APIs and annotations in the public Ashita v4 repository at commit `2e4b9c8` (2026-06-15), following release `v4.3.1.1` (2026-06-04). HorizonXI may bundle a different build. Static Lua compilation and package integrity are checked before release; live KO, target, fading, configuration-window, and fallback behavior must still be verified in the user's current HorizonXI/Ashita runtime.
 
 ## Changelog
+
+### 2.3.2
+
+- Added a configurable orange HP warning threshold, defaulting to 50%.
+- Added a slower, shallower amber pulse between the red and healthy ranges.
+- Preserved the existing fast red warning at 30% and below.
+- Added the orange state to `/pb test`.
 
 ### 2.3.1
 

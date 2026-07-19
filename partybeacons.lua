@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.3.1';
+addon.version = '2.3.2';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -20,6 +20,7 @@ local defaults = T{
     name_scale = 1.5,
     name_distance = 10.0,
     low_hp_threshold = 30,
+    warning_hp_threshold = 50,
     low_hp_flash = true,
     show_resting = true,
     show_debuffs = true,
@@ -45,6 +46,7 @@ local marker_height = config.marker_height;
 local name_scale = config.name_scale;
 local name_distance = config.name_distance;
 local low_hp_threshold = config.low_hp_threshold;
+local warning_hp_threshold = tonumber(config.warning_hp_threshold) or defaults.warning_hp_threshold;
 local low_hp_flash = config.low_hp_flash;
 local show_resting = config.show_resting;
 local show_debuffs = config.show_debuffs;
@@ -71,6 +73,7 @@ local function sync_settings(save)
     config.name_scale = name_scale;
     config.name_distance = name_distance;
     config.low_hp_threshold = low_hp_threshold;
+    config.warning_hp_threshold = warning_hp_threshold;
     config.low_hp_flash = low_hp_flash;
     config.show_resting = show_resting;
     config.show_debuffs = show_debuffs;
@@ -98,6 +101,7 @@ local function apply_settings(s)
     name_scale = config.name_scale;
     name_distance = config.name_distance;
     low_hp_threshold = config.low_hp_threshold;
+    warning_hp_threshold = tonumber(config.warning_hp_threshold) or defaults.warning_hp_threshold;
     low_hp_flash = config.low_hp_flash;
     show_resting = config.show_resting;
     show_debuffs = config.show_debuffs;
@@ -285,17 +289,24 @@ local function draw_badge(draw, font, label, x, y, font_size, color, alpha_facto
     return width;
 end
 
-local function draw_marker(draw, x, y, name, low_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor)
-    local pulse = (should_pulse or ko) and ((math.sin(os.clock() * (ko and 3.2 or 7.0)) + 1.0) * 0.5) or 0;
-    local rest_bob = resting and not low_hp and not ko and math.sin(os.clock() * 2.5) * 3.0 * render_scale or 0;
+local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor)
+    local pulse_speed = ko and 3.2 or (warning_hp and 3.4 or 7.0);
+    local pulse = (should_pulse or ko) and ((math.sin(os.clock() * pulse_speed) + 1.0) * 0.5) or 0;
+    local rest_bob = resting and not low_hp and not warning_hp and not ko and math.sin(os.clock() * 2.5) * 3.0 * render_scale or 0;
     y = y + rest_bob;
-    local s = 10 * marker_scale * render_scale * (1.0 + pulse * (ko and 0.12 or 0.28));
+    local pulse_amount = (ko or warning_hp) and 0.12 or 0.28;
+    local s = 10 * marker_scale * render_scale * (1.0 + pulse * pulse_amount);
     local outline = apply_alpha(0xE0000000, alpha_factor);
     local color = resting and resting_color or marker_color;
     if low_hp then
         local channel = should_pulse and math.floor(64 + pulse * 191) or 64;
         local alpha = should_pulse and math.floor(180 + pulse * 75) or 220;
         color = bit.bor(bit.lshift(alpha, 24), bit.lshift(channel, 16), bit.lshift(channel, 8), 255);
+    elseif warning_hp then
+        local green = should_pulse and math.floor(118 + pulse * 52) or 144;
+        local blue = should_pulse and math.floor(24 + pulse * 28) or 32;
+        local alpha = should_pulse and math.floor(190 + pulse * 45) or 220;
+        color = bit.bor(bit.lshift(alpha, 24), bit.lshift(blue, 16), bit.lshift(green, 8), 255);
     end
     if ko then color = ko_color; end
     color = apply_alpha(color, alpha_factor);
@@ -405,7 +416,7 @@ local function draw_config_window()
         toggle('Show debuffs', show_debuffs, function(v) show_debuffs = v; end);
         toggle('Show maintenance buffs', show_buffs, function(v) show_buffs = v; end);
         toggle('Show TP readiness', show_tp_ready, function(v) show_tp_ready = v; end);
-        toggle('Low-HP pulse', low_hp_flash, function(v) low_hp_flash = v; end);
+        toggle('HP warning pulses', low_hp_flash, function(v) low_hp_flash = v; end);
         toggle('Fade near max distance', fade_distance, function(v) fade_distance = v; end);
         toggle('Resolution-aware scaling', autoscale, function(v) autoscale = v; end);
         imgui.Separator();
@@ -415,6 +426,7 @@ local function draw_config_window()
         slider_float('Name distance', name_distance, 0.0, 50.0, function(v) name_distance = v; end);
         slider_float('Maximum distance', max_distance, 1.0, 100.0, function(v) max_distance = v; end);
         slider_int('Low HP percent', low_hp_threshold, 1, 100, function(v) low_hp_threshold = v; end);
+        slider_int('Orange HP percent', warning_hp_threshold, 1, 100, function(v) warning_hp_threshold = v; end);
         slider_int('Opacity percent', opacity, 10, 100, function(v) opacity = v; end);
         imgui.Separator();
 
@@ -466,8 +478,8 @@ end
 local function print_status()
     report(('Enabled: %s | Names: %s | Size: %.2f | Height: %.2f | Name size: %.2f | Name distance: %.1f'):fmt(
         state_word(enabled), state_word(show_names), marker_scale, marker_height, name_scale, name_distance));
-    report(('Low HP: %d%% | Flash: %s | Resting: %s | Debuffs: %s | Buffs: %s | TP: %s'):fmt(
-        low_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
+    report(('Red HP: %d%% | Orange HP: %d%% | Pulses: %s | Resting: %s | Debuffs: %s | Buffs: %s | TP: %s'):fmt(
+        low_hp_threshold, warning_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
     report(('KO: %s | Target: %s | Max distance: %.1f | Fade: %s | Opacity: %d%% | Autoscale: %s'):fmt(
         state_word(show_ko), state_word(show_target), max_distance, state_word(fade_distance), opacity, state_word(autoscale)));
     report('Visual test gallery: ' .. state_word(test_mode));
@@ -498,8 +510,8 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'fade' then fade_distance = value;
         elseif cmd == 'autoscale' then autoscale = value; end
         changed = true; report(cmd:ucfirst() .. ': ' .. state_word(value));
-    elseif cmd == 'size' or cmd == 'height' or cmd == 'namesize' or cmd == 'namedistance' or cmd == 'lowhp' or cmd == 'maxdistance' or cmd == 'opacity' then
-        local ranges = { size={0.5,3.0}, height={0.0,10.0}, namesize={0.75,3.0}, namedistance={0.0,50.0}, lowhp={1,100}, maxdistance={1,100}, opacity={10,100} };
+    elseif cmd == 'size' or cmd == 'height' or cmd == 'namesize' or cmd == 'namedistance' or cmd == 'lowhp' or cmd == 'orangehp' or cmd == 'maxdistance' or cmd == 'opacity' then
+        local ranges = { size={0.5,3.0}, height={0.0,10.0}, namesize={0.75,3.0}, namedistance={0.0,50.0}, lowhp={1,100}, orangehp={1,100}, maxdistance={1,100}, opacity={10,100} };
         local range = ranges[cmd];
         local value = parse_number(args, range[1], range[2]);
         if value == nil then report(('Invalid %s. Expected a number from %g to %g.'):fmt(cmd, range[1], range[2])); return; end
@@ -508,9 +520,10 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'namesize' then name_scale = value;
         elseif cmd == 'namedistance' then name_distance = value;
         elseif cmd == 'lowhp' then low_hp_threshold = value;
+        elseif cmd == 'orangehp' then warning_hp_threshold = value;
         elseif cmd == 'maxdistance' then max_distance = value;
         elseif cmd == 'opacity' then opacity = value; end
-        changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, (cmd == 'lowhp' or cmd == 'opacity') and '%' or ''));
+        changed = true; report(('%s: %g%s'):fmt(cmd:ucfirst(), value, (cmd == 'lowhp' or cmd == 'orangehp' or cmd == 'opacity') and '%' or ''));
     elseif cmd == 'color' or cmd == 'restcolor' or cmd == 'kocolor' or cmd == 'targetcolor' then
         local value = parse_color(args);
         if value == nil then report(('Usage: /pb %s <R 0-255> <G 0-255> <B 0-255>'):fmt(cmd)); return; end
@@ -538,7 +551,7 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         report('/pb [on|off|toggle|config|test|status|reload|reset]');
         report('/pb [names|flash|resting|debuffs|buffs|tp|ko|target|fade|autoscale] [on|off|toggle]');
         report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50');
-        report('/pb lowhp 1-100 | maxdistance 1-100 | opacity 10-100');
+        report('/pb lowhp 1-100 | orangehp 1-100 | maxdistance 1-100 | opacity 10-100');
         report('/pb [color|restcolor|kocolor|targetcolor] <R> <G> <B>');
         return;
     else
@@ -598,22 +611,24 @@ local function read_member_position(entity)
 end
 
 local function draw_test_gallery(draw, viewport, render_scale)
-    local step = math.min(185 * render_scale, viewport.Width / 5.6);
-    local start_x = viewport.Width * 0.5 - step * 2;
+    local step = math.min(170 * render_scale, viewport.Width / 6.6);
+    local start_x = viewport.Width * 0.5 - step * 2.5;
     local y = math.max(190 * render_scale, viewport.Height * 0.24);
     local alpha_factor = opacity / 100;
     local urgent = { removable_debuffs[15], removable_debuffs[2] };
     local maintenance = { tracked_buffs[33], tracked_buffs[40] };
 
-    draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false,
+    draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false, false,
         {}, maintenance, 1250, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, true,
+    draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, false, true,
         {}, {}, 2000, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, true, false, false,
+    draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, false, true, false, false,
         {}, {}, nil, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 3, y, 'LOW HP', true, true, false, false, false,
+    draw_marker(draw, start_x + step * 3, y, 'ORANGE HP', false, true, true, false, false, false,
+        {}, {}, nil, render_scale, alpha_factor);
+    draw_marker(draw, start_x + step * 4, y, 'LOW HP', true, false, true, false, false, false,
         urgent, {}, nil, render_scale, alpha_factor);
-    draw_marker(draw, start_x + step * 4, y, 'KNOCKED OUT', false, false, false, true, false,
+    draw_marker(draw, start_x + step * 5, y, 'KNOCKED OUT', false, false, false, false, true, false,
         {}, {}, nil, render_scale, alpha_factor);
 end
 
@@ -667,7 +682,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                             local hp_percent = tonumber(party:GetMemberHPPercent(i)) or 100;
                             local ko = show_ko and hp_percent == 0;
                             local low_hp = hp_percent > 0 and hp_percent <= low_hp_threshold;
-                            local should_pulse = low_hp and low_hp_flash;
+                            local warning_hp = hp_percent > low_hp_threshold and hp_percent <= warning_hp_threshold;
+                            local should_pulse = (low_hp or warning_hp) and low_hp_flash;
                             local resting = show_resting and not ko and tonumber(entity_manager:GetStatus(index)) == 33;
                             local targeted = show_target and index == current_target_index;
                             local cached = status_cache[i] or { debuffs = {}, buffs = {} };
@@ -682,7 +698,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                                 end
                             end
                             local alpha_factor = (opacity / 100) * fade_factor;
-                            draw_marker(draw, sx, sy, name, low_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor);
+                            draw_marker(draw, sx, sy, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, debuffs, buffs, tp_value, render_scale, alpha_factor);
                         end
                     end
                 end
