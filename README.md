@@ -135,6 +135,10 @@ Developed against the APIs and annotations in the public Ashita v4 repository at
 
 ## Changelog
 
+### 2.3.5
+
+- Prevented stale party target indices from attaching an out-of-zone member's marker and status badges to an unrelated local entity.
+
 ### 2.3.4
 
 - Changed the default Weakness marker from lavender to the field-tested light gray (`RGB 150, 150, 165`).

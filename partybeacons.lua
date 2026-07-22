@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
 addon.author  = 'Pennywise Ops';
-addon.version = '2.3.4';
+addon.version = '2.3.5';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -267,6 +267,17 @@ local function get_member_statuses(party, member_index)
         if present[id] then shadow_count = shadow_counts[id]; break; end
     end
     return debuffs, buffs, shadow_count, present[WEAKNESS_STATUS_ID] == true;
+end
+
+-- Party target indices can remain stale when a member zones. The client may
+-- reuse that index for an unrelated local entity, so never trust the index
+-- without also matching the entity's server id to the party slot.
+local function entity_matches_party_member(party, member_index, entity)
+    if entity == nil or entity.ActorPointer == 0 then return false; end
+
+    local member_server_id = tonumber(party:GetMemberServerId(member_index)) or 0;
+    local entity_server_id = tonumber(entity.ServerId) or 0;
+    return member_server_id ~= 0 and entity_server_id == member_server_id;
 end
 
 local function tp_color(tp)
@@ -710,7 +721,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
         if party:GetMemberIsActive(i) ~= 0 then
             local index = tonumber(party:GetMemberTargetIndex(i)) or 0;
             local entity = index ~= 0 and GetEntity(index) or nil;
-            if entity ~= nil and entity.ActorPointer ~= 0 then
+            if entity_matches_party_member(party, i, entity) then
                 local distance = math.sqrt(math.max(tonumber(entity.Distance) or 0, 0));
                 if distance <= max_distance then
                     local world_x, world_y, world_z = read_member_position(entity);
