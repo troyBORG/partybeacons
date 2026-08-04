@@ -142,13 +142,6 @@ Developed against the APIs and annotations in the public Ashita v4 repository at
 ### 2.4.0
 
 - Added the field-tested two-slot Bard-song display with effect labels, distinct song-family colors, and font-independent vector music notes.
-
-### 2.4.0-test2
-
-- Replaced the unsupported Unicode music-note glyph with a font-independent vector note after Ashita rendered it as `?` in the live screenshot.
-
-### 2.4.0-test1
-
 - Added opt-in `/pb songs on|off|toggle`, default off.
 - Added two numbered Bard-song rows using effect labels instead of spell names.
 - Kept song data party-status-only; no cast parsing or fabricated durations.
