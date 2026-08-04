@@ -1,6 +1,6 @@
 addon.name    = 'partybeacons';
-addon.author  = 'Pennywise Ops';
-addon.version = '2.3.5';
+addon.author  = 'troyBORG';
+addon.version = '2.4.0';
 addon.desc    = 'Draws visible location markers above nearby party members.';
 
 require('common');
@@ -25,6 +25,7 @@ local defaults = T{
     show_resting = true,
     show_debuffs = true,
     show_buffs = true,
+    show_songs = false,
     show_tp_ready = true,
     show_shadows = true,
     show_weakness = true,
@@ -54,6 +55,7 @@ local low_hp_flash = config.low_hp_flash;
 local show_resting = config.show_resting;
 local show_debuffs = config.show_debuffs;
 local show_buffs = config.show_buffs;
+local show_songs = config.show_songs == true;
 local show_tp_ready = config.show_tp_ready;
 local show_shadows = config.show_shadows ~= false;
 local show_weakness = config.show_weakness ~= false;
@@ -84,6 +86,7 @@ local function sync_settings(save)
     config.show_resting = show_resting;
     config.show_debuffs = show_debuffs;
     config.show_buffs = show_buffs;
+    config.show_songs = show_songs;
     config.show_tp_ready = show_tp_ready;
     config.show_shadows = show_shadows;
     config.show_weakness = show_weakness;
@@ -115,6 +118,7 @@ local function apply_settings(s)
     show_resting = config.show_resting;
     show_debuffs = config.show_debuffs;
     show_buffs = config.show_buffs;
+    show_songs = config.show_songs == true;
     show_tp_ready = config.show_tp_ready;
     show_shadows = config.show_shadows ~= false;
     show_weakness = config.show_weakness ~= false;
@@ -180,6 +184,24 @@ local tracked_buffs = {
 };
 local buff_priority = { 69, 71, 70, 33, 42, 43, 40, 41, 37, 36, 39 };
 
+-- Enhancing-song status families. Labels describe effects, not spell names.
+local tracked_songs = {
+    [195]={label='HP REGEN',color=0xD858C878}, [196]={label='MP REGEN',color=0xD8E8A848},
+    [197]={label='DEF UP',color=0xD8D09068}, [198]={label='ATK UP',color=0xD85068E8},
+    [199]={label='ACC UP',color=0xD858B8E8}, [200]={label='RACC UP',color=0xD868C8E8},
+    [201]={label='EVA UP',color=0xD868D090}, [202]={label='VS SLEEP',color=0xD8D8B878},
+    [203]={label='VS POISON',color=0xD878C878}, [204]={label='VS PARA',color=0xD89878D8},
+    [205]={label='VS BLIND',color=0xD88868B8}, [206]={label='VS SIL',color=0xD8B078D8},
+    [207]={label='VS STONE',color=0xD8A89888}, [208]={label='VS VIRUS',color=0xD878B898},
+    [209]={label='VS CURSE',color=0xD89868A8}, [210]={label='VS BIND',color=0xD868A8C8},
+    [211]={label='VS WEIGHT',color=0xD87898B8}, [212]={label='VS CHARM',color=0xD8B878B8},
+    [213]={label='VS AMNESIA',color=0xD8A888C8}, [214]={label='HASTE',color=0xD868D8D8},
+    [215]={label='STAT UP',color=0xD8D8A868}, [216]={label='ELEM RES',color=0xD888B8D8},
+    [218]={label='RERAISE',color=0xD8E0D8A0}, [219]={label='MOVE UP',color=0xD878D0B0},
+    [220]={label='ENMITY UP',color=0xD85878D8}, [221]={label='ENMITY DN',color=0xD88878B8},
+    [222]={label='DMG GUARD',color=0xD8B8B8D8},
+};
+
 -- Utsusemi's status ID changes as shadows are consumed.
 local shadow_counts = { [66]='1', [444]='2', [445]='3', [446]='4+' };
 local WEAKNESS_STATUS_ID = 1;
@@ -234,7 +256,7 @@ local function get_member_statuses(party, member_index)
             break;
         end
     end
-    if status_index == nil then return {}, {}, nil, false; end
+    if status_index == nil then return {}, {}, {}, nil, false; end
 
     local icons_lo = party:GetStatusIcons(status_index);
     local icons_hi = party:GetStatusIconsBitMask(status_index);
@@ -244,12 +266,14 @@ local function get_member_statuses(party, member_index)
     local lower_mask = tonumber(mask32[0]);
     local upper_mask = tonumber(mask32[1]);
     local present = {};
+    local songs = {};
     for b = 0, 31 do
         local source = b < 16 and lower_mask or upper_mask;
         local shift = 2 * (b < 16 and b or (b - 16));
         local high_bits = bit.lshift(bit.band(bit.rshift(source, shift), 3), 8);
         local id = tonumber(icons_lo[b + 1]) + high_bits;
-        if removable_debuffs[id] ~= nil or tracked_buffs[id] ~= nil or shadow_counts[id] ~= nil or id == WEAKNESS_STATUS_ID then
+        if tracked_songs[id] ~= nil and #songs < 2 then table.insert(songs, tracked_songs[id]); end
+        if removable_debuffs[id] ~= nil or tracked_buffs[id] ~= nil or tracked_songs[id] ~= nil or shadow_counts[id] ~= nil or id == WEAKNESS_STATUS_ID then
             present[id] = true;
         end
     end
@@ -266,7 +290,7 @@ local function get_member_statuses(party, member_index)
     for _, id in ipairs({ 446, 445, 444, 66 }) do
         if present[id] then shadow_count = shadow_counts[id]; break; end
     end
-    return debuffs, buffs, shadow_count, present[WEAKNESS_STATUS_ID] == true;
+    return debuffs, buffs, songs, shadow_count, present[WEAKNESS_STATUS_ID] == true;
 end
 
 -- Party target indices can remain stale when a member zones. The client may
@@ -322,7 +346,29 @@ local function draw_badge(draw, font, label, x, y, font_size, color, alpha_facto
     return width;
 end
 
-local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, tp_value, render_scale, alpha_factor)
+local function draw_song_badge(draw, font, slot, effect, x, y, font_size, color, alpha_factor)
+    local label = ('%d  %s'):fmt(slot, effect);
+    local icon_width = font_size * 0.78;
+    local width = icon_width + text_width(label, font_size) + 13;
+    local fill = apply_alpha(color, alpha_factor);
+    local border = apply_alpha(0xD0000000, alpha_factor);
+    draw:AddRectFilled({x, y}, {x + width, y + font_size + 7}, border, 4);
+    draw:AddRectFilled({x + 1, y + 1}, {x + width - 1, y + font_size + 6}, fill, 3);
+
+    -- Draw the note directly so Ashita's raster font cannot replace it with '?'.
+    local note = apply_alpha(0xFFFFFFFF, alpha_factor);
+    local stem_x = x + 6 + icon_width * 0.58;
+    local stem_top = y + 4;
+    local stem_bottom = y + font_size * 0.77;
+    local thickness = math.max(1.5, font_size * 0.10);
+    draw:AddLine({stem_x, stem_top}, {stem_x, stem_bottom}, note, thickness);
+    draw:AddLine({stem_x, stem_top}, {stem_x + icon_width * 0.34, stem_top + font_size * 0.12}, note, thickness);
+    draw:AddCircleFilled({stem_x - font_size * 0.14, stem_bottom}, font_size * 0.18, note, 12);
+    draw:AddText(font, font_size, {x + icon_width + 8, y + 3}, note, label, 0, nil);
+    return width;
+end
+
+local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, songs, tp_value, render_scale, alpha_factor)
     local pulse_speed = ko and 3.2 or (warning_hp and 3.4 or 7.0);
     local pulse = (should_pulse or ko) and ((math.sin(os.clock() * pulse_speed) + 1.0) * 0.5) or 0;
     local rest_bob = resting and not low_hp and not warning_hp and not ko and math.sin(os.clock() * 2.5) * 3.0 * render_scale or 0;
@@ -396,6 +442,17 @@ local function draw_marker(draw, x, y, name, low_hp, warning_hp, should_pulse, r
                 by = by + badge_size + 9 * render_scale;
             end
         end
+        if songs ~= nil and #songs > 0 then
+            local badge_size = imgui.GetFontSize() * 0.86 * render_scale;
+            local by = y + s * 0.35;
+            for i, song in ipairs(songs) do
+                if i > 2 then break; end
+                local label = ('%d  %s'):fmt(i, song.label);
+                local width = badge_size * 0.78 + text_width(label, badge_size) + 13;
+                draw_song_badge(draw, font, i, song.label, x - s * 1.25 - width, by, badge_size, song.color, alpha_factor);
+                by = by + badge_size + 9 * render_scale;
+            end
+        end
         if tp_value ~= nil and tp_value >= 1000 then
             local tsize = imgui.GetFontSize() * 0.805 * render_scale;
             local label = ('TP %d%%'):fmt(math.floor(tp_value / 10));
@@ -455,6 +512,7 @@ local function draw_config_window()
         toggle('Show resting state', show_resting, function(v) show_resting = v; end);
         toggle('Show debuffs', show_debuffs, function(v) show_debuffs = v; end);
         toggle('Show maintenance buffs', show_buffs, function(v) show_buffs = v; end);
+        toggle('Show Bard song slots', show_songs, function(v) show_songs = v; end);
         toggle('Show TP readiness', show_tp_ready, function(v) show_tp_ready = v; end);
         toggle('Show Utsusemi shadow count', show_shadows, function(v) show_shadows = v; end);
         toggle('Show death weakness color', show_weakness, function(v) show_weakness = v; end);
@@ -522,8 +580,8 @@ end
 local function print_status()
     report(('Enabled: %s | Names: %s | Size: %.2f | Height: %.2f | Name size: %.2f | Name distance: %.1f'):fmt(
         state_word(enabled), state_word(show_names), marker_scale, marker_height, name_scale, name_distance));
-    report(('Red HP: %d%% | Orange HP: %d%% | Pulses: %s | Resting: %s | Debuffs: %s | Buffs: %s | TP: %s'):fmt(
-        low_hp_threshold, warning_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_tp_ready)));
+    report(('Red HP: %d%% | Orange HP: %d%% | Pulses: %s | Resting: %s | Debuffs: %s | Buffs: %s | Songs: %s | TP: %s'):fmt(
+        low_hp_threshold, warning_hp_threshold, state_word(low_hp_flash), state_word(show_resting), state_word(show_debuffs), state_word(show_buffs), state_word(show_songs), state_word(show_tp_ready)));
     report(('KO: %s | Target: %s | Max distance: %.1f | Fade: %s | Opacity: %d%% | Autoscale: %s'):fmt(
         state_word(show_ko), state_word(show_target), max_distance, state_word(fade_distance), opacity, state_word(autoscale)));
     report(('Shadows: %s | Weakness color: %s'):fmt(state_word(show_shadows), state_word(show_weakness)));
@@ -540,8 +598,8 @@ ashita.events.register('command', 'partybeacons_command', function(e)
     if cmd == 'toggle' or cmd == 'on' or cmd == 'off' then
         local value = cmd == 'toggle' and not enabled or cmd == 'on';
         enabled = value; changed = true; report('Markers: ' .. state_word(enabled));
-    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'tp' or cmd == 'shadows' or cmd == 'weakness' or cmd == 'ko' or cmd == 'target' or cmd == 'fade' or cmd == 'autoscale' then
-        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, tp=show_tp_ready, shadows=show_shadows, weakness=show_weakness, ko=show_ko, target=show_target, fade=fade_distance, autoscale=autoscale })[cmd];
+    elseif cmd == 'names' or cmd == 'flash' or cmd == 'resting' or cmd == 'debuffs' or cmd == 'buffs' or cmd == 'songs' or cmd == 'tp' or cmd == 'shadows' or cmd == 'weakness' or cmd == 'ko' or cmd == 'target' or cmd == 'fade' or cmd == 'autoscale' then
+        local current = ({ names=show_names, flash=low_hp_flash, resting=show_resting, debuffs=show_debuffs, buffs=show_buffs, songs=show_songs, tp=show_tp_ready, shadows=show_shadows, weakness=show_weakness, ko=show_ko, target=show_target, fade=fade_distance, autoscale=autoscale })[cmd];
         local value = parse_toggle(args, current);
         if value == nil then report('Invalid value. Use on, off, or toggle.'); return; end
         if cmd == 'names' then show_names = value;
@@ -549,6 +607,7 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         elseif cmd == 'resting' then show_resting = value;
         elseif cmd == 'debuffs' then show_debuffs = value;
         elseif cmd == 'buffs' then show_buffs = value;
+        elseif cmd == 'songs' then show_songs = value;
         elseif cmd == 'tp' then show_tp_ready = value;
         elseif cmd == 'shadows' then show_shadows = value;
         elseif cmd == 'weakness' then show_weakness = value;
@@ -597,7 +656,7 @@ ashita.events.register('command', 'partybeacons_command', function(e)
         print_status(); return;
     elseif cmd == 'help' then
         report('/pb [on|off|toggle|config|test|status|reload|reset]');
-        report('/pb [names|flash|resting|debuffs|buffs|tp|shadows|weakness|ko|target|fade|autoscale] [on|off|toggle]');
+        report('/pb [names|flash|resting|debuffs|buffs|songs|tp|shadows|weakness|ko|target|fade|autoscale] [on|off|toggle]');
         report('/pb size 0.5-3 | height 0-10 | namesize 0.75-3 | namedistance 0-50');
         report('/pb lowhp 1-100 | orangehp 1-100 | maxdistance 1-100 | opacity 10-100');
         report('/pb [color|restcolor|kocolor|targetcolor|weakcolor] <R> <G> <B>');
@@ -665,23 +724,24 @@ local function draw_test_gallery(draw, viewport, render_scale)
     local alpha_factor = opacity / 100;
     local urgent = { removable_debuffs[15], removable_debuffs[2] };
     local maintenance = { tracked_buffs[33], tracked_buffs[40] };
+    local song_pair = { tracked_songs[198], tracked_songs[199] };
 
     draw_marker(draw, start_x, y, 'NORMAL', false, false, false, false, false, false, false, nil,
-        {}, maintenance, 1250, render_scale, alpha_factor);
+        {}, maintenance, show_songs and song_pair or {}, 1250, render_scale, alpha_factor);
     draw_marker(draw, start_x + step, y, 'TARGET', false, false, false, false, false, true, false, nil,
-        {}, {}, 2000, render_scale, alpha_factor);
+        {}, {}, show_songs and { tracked_songs[196], tracked_songs[214] } or {}, 2000, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 2, y, 'RESTING', false, false, false, true, false, false, false, nil,
-        {}, {}, nil, render_scale, alpha_factor);
+        {}, {}, {}, nil, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 3, y, 'ORANGE HP', false, true, true, false, false, false, false, nil,
-        {}, {}, nil, render_scale, alpha_factor);
+        {}, {}, {}, nil, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 4, y, 'LOW HP', true, false, true, false, false, false, false, nil,
-        urgent, {}, nil, render_scale, alpha_factor);
+        urgent, {}, {}, nil, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 5, y, 'WEAKNESS', false, false, false, false, false, false, true, nil,
-        {}, {}, nil, render_scale, alpha_factor);
+        {}, {}, {}, nil, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 6, y, 'NIN SHADOWS', false, false, false, false, false, false, false, '3',
-        {}, {}, nil, render_scale, alpha_factor);
+        {}, {}, {}, nil, render_scale, alpha_factor);
     draw_marker(draw, start_x + step * 7, y, 'KNOCKED OUT', false, false, false, false, true, false, false, nil,
-        {}, {}, nil, render_scale, alpha_factor);
+        {}, {}, {}, nil, render_scale, alpha_factor);
 end
 
 ashita.events.register('d3d_present', 'partybeacons_present', function()
@@ -705,8 +765,8 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
     if now - last_status_update >= status_update_interval then
         for i = 1, 5 do
             if party:GetMemberIsActive(i) ~= 0 then
-                local debuffs, buffs, shadow_count, weakened = get_member_statuses(party, i);
-                status_cache[i] = { debuffs = debuffs, buffs = buffs, shadow_count = shadow_count, weakened = weakened };
+                local debuffs, buffs, songs, shadow_count, weakened = get_member_statuses(party, i);
+                status_cache[i] = { debuffs = debuffs, buffs = buffs, songs = songs, shadow_count = shadow_count, weakened = weakened };
             else
                 status_cache[i] = nil;
             end
@@ -741,6 +801,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                             local cached = status_cache[i] or { debuffs = {}, buffs = {} };
                             local debuffs = show_debuffs and not ko and cached.debuffs or {};
                             local buffs = show_buffs and not ko and cached.buffs or {};
+                            local songs = show_songs and not ko and cached.songs or {};
                             local tp_value = show_tp_ready and not ko and (tonumber(party:GetMemberTP(i)) or 0) or nil;
                             local shadow_count = show_shadows and not ko and cached.shadow_count or nil;
                             local weakened = show_weakness and not ko and cached.weakened == true;
@@ -752,7 +813,7 @@ ashita.events.register('d3d_present', 'partybeacons_present', function()
                                 end
                             end
                             local alpha_factor = (opacity / 100) * fade_factor;
-                            draw_marker(draw, sx, sy, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, tp_value, render_scale, alpha_factor);
+                            draw_marker(draw, sx, sy, name, low_hp, warning_hp, should_pulse, resting, ko, targeted, weakened, shadow_count, debuffs, buffs, songs, tp_value, render_scale, alpha_factor);
                         end
                     end
                 end
